@@ -1,0 +1,145 @@
+package store
+
+import "testing"
+
+func intPtr(v int) *int { return &v }
+
+func TestNormalizeTitle(t *testing.T) {
+	cases := []struct {
+		in, want string
+	}{
+		{"230514 TWICE Concert.mp4", "230514 twice concert"},
+		{"  230514   TWICE Concert.MKV  ", "230514 twice concert"},
+		{"Hospital Playlist", "hospital playlist"},
+		{".mp4", ".mp4"},
+	}
+	for _, tc := range cases {
+		if got := NormalizeTitle(tc.in); got != tc.want {
+			t.Errorf("NormalizeTitle(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestParseFlexibleDate(t *testing.T) {
+	cases := []struct {
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{"", "", false},
+		{"2021", "2021", false},
+		{"230514", "2023-05-14", false},
+		{"991231", "1999-12-31", false},
+		{"2023-05-14", "2023-05-14", false},
+		{"230230", "", true},
+		{"1899", "", true},
+		{"2023-13-01", "", true},
+		{"abc", "", true},
+	}
+	for _, tc := range cases {
+		got, err := ParseFlexibleDate(tc.in)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("ParseFlexibleDate(%q) err=%v wantErr=%v", tc.in, err, tc.wantErr)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("ParseFlexibleDate(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestDetectDateFromTitle(t *testing.T) {
+	cases := []struct {
+		title    string
+		wantDate string
+		wantYear int
+		wantOK   bool
+	}{
+		{"230514 TWICE Ready To Be.mp4", "2023-05-14", 2023, true},
+		{"[210801] Running Man E565.mkv", "2021-08-01", 2021, true},
+		{"Show_980315_cut.ts", "1998-03-15", 1998, true},
+		{"Movie 1080p BluRay.mkv", "", 0, false},
+		{"ID 231399 invalid date.mp4", "", 0, false},
+		{"Code 1234567 seven digits.mp4", "", 0, false},
+	}
+	for _, tc := range cases {
+		d, y, ok := DetectDateFromTitle(tc.title)
+		if ok != tc.wantOK || d != tc.wantDate || y != tc.wantYear {
+			t.Errorf("DetectDateFromTitle(%q) = (%q, %d, %v), want (%q, %d, %v)",
+				tc.title, d, y, ok, tc.wantDate, tc.wantYear, tc.wantOK)
+		}
+	}
+}
+
+func TestMembershipActiveFor(t *testing.T) {
+	cases := []struct {
+		name      string
+		start     string
+		end       string
+		mediaDate string
+		year      *int
+		want      bool
+	}{
+		{"open-ended matches any date", "", "", "2023-05-14", intPtr(2023), true},
+		{"joined after media date", "2021-06-01", "", "2021-05-14", intPtr(2021), false},
+		{"joined before media date", "2021-06-01", "", "2021-07-01", intPtr(2021), true},
+		{"left before media year", "2018", "2020", "", intPtr(2021), false},
+		{"left mid-year overlaps year-only media", "2018", "2020-08-01", "", intPtr(2020), true},
+		{"no media date matches active only", "2018", "", "", nil, true},
+		{"no media date excludes former member", "2018", "2021", "", nil, false},
+	}
+	for _, tc := range cases {
+		if got := MembershipActiveFor(tc.start, tc.end, tc.mediaDate, tc.year); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestSuggestPath(t *testing.T) {
+	cases := []struct {
+		name   string
+		tmpl   string
+		drive  string
+		mtype  string
+		group  string
+		artist string
+		year   *int
+		want   string
+	}{
+		{
+			name:  "group media with drive and year",
+			tmpl:  "{drive}/{media_type}/{group_or_artist}/{year}/",
+			drive: "Archive-01", mtype: "performance", group: "TWICE", artist: "Nayeon", year: intPtr(2023),
+			want: "Archive-01/performance/TWICE/2023/",
+		},
+		{
+			name:  "solo artist fallback when no group",
+			tmpl:  "{drive}/{media_type}/{group_or_artist}/{year}/",
+			drive: "Archive-01", mtype: "guesting", group: "", artist: "IU", year: intPtr(2022),
+			want: "Archive-01/guesting/IU/2022/",
+		},
+		{
+			name:  "movies without drive",
+			tmpl:  "{drive}/{media_type}/{year}/",
+			drive: "", mtype: "movies", group: "", artist: "", year: intPtr(2021),
+			want: "movies/2021/",
+		},
+		{
+			name:  "unix root drive preserved",
+			tmpl:  "{drive}/{media_type}/{year}/",
+			drive: "/mnt/archive1", mtype: "series", year: intPtr(2020),
+			want: "/mnt/archive1/series/2020/",
+		},
+		{
+			name:  "uncategorized without year",
+			tmpl:  "{drive}/{media_type}/{year}/",
+			drive: "HDD-2", mtype: "uncategorized", year: nil,
+			want: "HDD-2/uncategorized/",
+		},
+	}
+	for _, tc := range cases {
+		if got := SuggestPath(tc.tmpl, tc.drive, tc.mtype, tc.group, tc.artist, tc.year); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

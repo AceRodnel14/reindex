@@ -1,0 +1,73 @@
+import { describe, expect, test } from 'vitest'
+
+import { activeMembersForGroups, detectDateFromTitle, membershipActiveFor, parseFlexibleDate, suggestPath } from './archival'
+import type { Drive, Group, MediaType } from './api'
+
+describe('archival helpers', () => {
+  test('parseFlexibleDate supports YYYY, YYMMDD, and YYYY-MM-DD', () => {
+    expect(parseFlexibleDate('')).toBe('')
+    expect(parseFlexibleDate('2021')).toBe('2021')
+    expect(parseFlexibleDate('230514')).toBe('2023-05-14')
+    expect(parseFlexibleDate('991231')).toBe('1999-12-31')
+    expect(parseFlexibleDate('2023-05-14')).toBe('2023-05-14')
+    expect(parseFlexibleDate('230230')).toBeNull()
+    expect(parseFlexibleDate('bogus')).toBeNull()
+  })
+
+  test('detectDateFromTitle finds valid YYMMDD tokens', () => {
+    expect(detectDateFromTitle('230514 TWICE Concert.mp4')).toEqual({ date: '2023-05-14', year: 2023 })
+    expect(detectDateFromTitle('[210801] Knowing Bros.mkv')).toEqual({ date: '2021-08-01', year: 2021 })
+    expect(detectDateFromTitle('Movie 1080p.mkv')).toBeNull()
+  })
+
+  test('membershipActiveFor checks date and year overlap', () => {
+    expect(membershipActiveFor('2021-06-01', '', '2021-05-14', 2021)).toBe(false)
+    expect(membershipActiveFor('2021-06-01', '', '2021-07-01', 2021)).toBe(true)
+    expect(membershipActiveFor('2018', '2020', '', 2021)).toBe(false)
+    expect(membershipActiveFor('2018', '2020-08-01', '', 2020)).toBe(true)
+  })
+
+  test('activeMembersForGroups filters by date and deduplicates across groups', () => {
+    const groups: Group[] = [
+      {
+        id: 1, name: 'G1', pathName: '', aliases: '', notes: '', createdAt: '',
+        memberships: [
+          { id: 1, groupId: 1, artistId: 10, artistName: 'A', startDate: '2018', endDate: '2020', notes: '', createdAt: '' },
+          { id: 2, groupId: 1, artistId: 11, artistName: 'B', startDate: '2018', endDate: '', notes: '', createdAt: '' },
+        ],
+      },
+      {
+        id: 2, name: 'G2', pathName: '', aliases: '', notes: '', createdAt: '',
+        memberships: [
+          { id: 3, groupId: 2, artistId: 11, artistName: 'B', startDate: '2021', endDate: '', notes: '', createdAt: '' },
+          { id: 4, groupId: 2, artistId: 12, artistName: 'C', startDate: '2022', endDate: '', notes: '', createdAt: '' },
+        ],
+      },
+    ]
+    expect(activeMembersForGroups(groups, [1, 2], '2021-09-01', 2021)).toEqual([11])
+    expect(activeMembersForGroups(groups, [1, 2], '2023-01-01', 2023)).toEqual([11, 12])
+  })
+
+  test('suggestPath handles group, solo fallback, multi-group, and no drive', () => {
+    const perf: MediaType = {
+      id: 1, slug: 'performance', label: 'Performance',
+      pathTemplate: '{drive}/{media_type}/{group_or_artist}/{year}/', sortOrder: 10, createdAt: '',
+    }
+    const movies: MediaType = {
+      id: 2, slug: 'movies', label: 'Movies',
+      pathTemplate: '{drive}/{media_type}/{year}/', sortOrder: 20, createdAt: '',
+    }
+    const drive: Drive = { id: 1, name: 'Archive-01', rootPath: '', notes: '', createdAt: '' }
+    const g1: Group = { id: 1, name: 'TWICE', pathName: '', aliases: '', notes: '', memberships: [], createdAt: '' }
+    const g2: Group = { id: 2, name: 'ITZY', pathName: '', aliases: '', notes: '', memberships: [], createdAt: '' }
+
+    expect(suggestPath({ mediaType: perf, drive, groups: [g1], primaryGroupId: 1, artists: [], year: 2023 }))
+      .toBe('Archive-01/performance/TWICE/2023/')
+    expect(suggestPath({ mediaType: perf, drive, groups: [], primaryGroupId: null, artists: [{ id: 1, name: 'IU' }], year: 2022 }))
+      .toBe('Archive-01/performance/IU/2022/')
+    expect(suggestPath({ mediaType: perf, drive, groups: [g1, g2], primaryGroupId: null, artists: [], year: 2023 }))
+      .toBe('Archive-01/performance/various/2023/')
+    expect(suggestPath({ mediaType: movies, groups: [], primaryGroupId: null, artists: [], year: 2021 }))
+      .toBe('movies/2021/')
+  })
+})
