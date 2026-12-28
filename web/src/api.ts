@@ -1,4 +1,12 @@
+import type { ThemeMode } from './theme'
+
 export type Session = { login_required: boolean; authenticated: boolean }
+
+export type AppearanceData = {
+  mode: ThemeMode
+  hue: number | null
+  icon: string | null
+}
 
 export type Drive = {
   id: number
@@ -193,6 +201,10 @@ export const getSession = () => req<Session>('/api/session')
 export const login = (password: string) =>
   req<void>('/api/login', { method: 'POST', body: JSON.stringify({ password }) })
 export const logout = () => req<void>('/api/logout', { method: 'POST' })
+
+export const getAppearance = () => req<AppearanceData>('/api/appearance')
+export const saveAppearance = (a: AppearanceData) =>
+  req<AppearanceData>('/api/appearance', { method: 'PUT', body: JSON.stringify(a) })
 
 export const getBootstrap = () => req<Bootstrap>('/api/bootstrap')
 

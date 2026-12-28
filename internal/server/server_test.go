@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -227,5 +228,139 @@ func TestArchivalWorkflowAndDuplicates(t *testing.T) {
 	}
 	if impRes.SourceVersion != store.CurrentBackupVersion || impRes.Drives.Skipped != 1 {
 		t.Fatalf("unexpected import result: %+v", impRes)
+	}
+}
+
+func TestAppearanceAPI(t *testing.T) {
+	cfg, err := LoadConfig(func(k string) string {
+		if k == "LOGIN_PASS" {
+			return "secret123"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Without store attached, GET /api/appearance returns 503.
+	srv, err := New(cfg, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := doJSON(t, srv, http.MethodGet, "/api/appearance", nil); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("GET /api/appearance without store: got %d, want 503", rec.Code)
+	}
+
+	srv.SetStore(newFakeStore())
+
+	// GET /api/appearance is public even when LOGIN_PASS is set, returning defaults.
+	rec := doJSON(t, srv, http.MethodGet, "/api/appearance", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/appearance unauthenticated: got %d, want 200", rec.Code)
+	}
+	var got store.Appearance
+	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
+		t.Fatalf("decode appearance: %v", err)
+	}
+	if got.Mode != "light" || got.Hue != nil || got.Icon != nil {
+		t.Fatalf("default appearance = %+v, want {Mode:light Hue:nil Icon:nil}", got)
+	}
+
+	// PUT /api/appearance requires authentication when LOGIN_PASS is set.
+	if rec := doJSON(t, srv, http.MethodPut, "/api/appearance", map[string]any{"mode": "dark"}); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("PUT /api/appearance unauthenticated: got %d, want 401", rec.Code)
+	}
+
+	// POST /api/appearance returns 405 with Allow: GET, PUT.
+	postRec := doJSON(t, srv, http.MethodPost, "/api/appearance", map[string]any{"mode": "dark"})
+	if postRec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /api/appearance: got %d, want 405", postRec.Code)
+	}
+	if allow := postRec.Header().Get("Allow"); allow != "GET, PUT" {
+		t.Fatalf("Allow header = %q, want %q", allow, "GET, PUT")
+	}
+
+	// Sign in.
+	login := doJSON(t, srv, http.MethodPost, "/api/login", map[string]string{"password": "secret123"})
+	if login.Code != http.StatusNoContent {
+		t.Fatalf("login: got %d, want 204", login.Code)
+	}
+	cookies := login.Result().Cookies()
+
+	// Invalid payloads return 400.
+	badSVG := "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(`<svg><script>alert(1)</script></svg>`))
+	badOnload := "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(`<svg onload="alert(1)"/>`))
+	badCases := []struct {
+		name string
+		body map[string]any
+	}{
+		{"bad mode", map[string]any{"mode": "neon"}},
+		{"bad hue negative", map[string]any{"mode": "dark", "hue": -5}},
+		{"bad hue 360", map[string]any{"mode": "dark", "hue": 360}},
+		{"script svg", map[string]any{"mode": "dark", "icon": badSVG}},
+		{"onload svg", map[string]any{"mode": "dark", "icon": badOnload}},
+	}
+	for _, tc := range badCases {
+		rec := doJSON(t, srv, http.MethodPut, "/api/appearance", tc.body, cookies...)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("PUT %s: got %d (%s), want 400", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Valid PUT updates mode, hue, and icon and persists across GET.
+	validSVG := "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>`))
+	putRec := doJSON(t, srv, http.MethodPut, "/api/appearance", map[string]any{
+		"mode": "dark",
+		"hue":  245,
+		"icon": validSVG,
+	}, cookies...)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT valid appearance: got %d %s, want 200", putRec.Code, putRec.Body.String())
+	}
+	var updated store.Appearance
+	if err := json.NewDecoder(putRec.Body).Decode(&updated); err != nil {
+		t.Fatalf("decode updated appearance: %v", err)
+	}
+	if updated.Mode != "dark" || updated.Hue == nil || *updated.Hue != 245 || updated.Icon == nil || *updated.Icon != validSVG {
+		t.Fatalf("updated appearance = %+v, unexpected", updated)
+	}
+
+	// Unauthenticated GET returns the persisted appearance.
+	getRec := doJSON(t, srv, http.MethodGet, "/api/appearance", nil)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET persisted appearance: got %d, want 200", getRec.Code)
+	}
+	var persisted store.Appearance
+	if err := json.NewDecoder(getRec.Body).Decode(&persisted); err != nil {
+		t.Fatalf("decode persisted appearance: %v", err)
+	}
+	if persisted.Mode != "dark" || persisted.Hue == nil || *persisted.Hue != 245 || persisted.Icon == nil || *persisted.Icon != validSVG {
+		t.Fatalf("persisted appearance = %+v, unexpected", persisted)
+	}
+
+	// Reset icon via empty string normalizes to null and persists.
+	resetRec := doJSON(t, srv, http.MethodPut, "/api/appearance", map[string]any{
+		"mode": "auto",
+		"hue":  nil,
+		"icon": "",
+	}, cookies...)
+	if resetRec.Code != http.StatusOK {
+		t.Fatalf("PUT reset icon: got %d %s, want 200", resetRec.Code, resetRec.Body.String())
+	}
+	var reset store.Appearance
+	if err := json.NewDecoder(resetRec.Body).Decode(&reset); err != nil {
+		t.Fatalf("decode reset appearance: %v", err)
+	}
+	if reset.Mode != "auto" || reset.Hue != nil || reset.Icon != nil {
+		t.Fatalf("reset appearance = %+v, want {Mode:auto Hue:nil Icon:nil}", reset)
+	}
+
+	getAfterReset := doJSON(t, srv, http.MethodGet, "/api/appearance", nil)
+	var afterReset store.Appearance
+	if err := json.NewDecoder(getAfterReset.Body).Decode(&afterReset); err != nil {
+		t.Fatalf("decode after reset: %v", err)
+	}
+	if afterReset.Mode != "auto" || afterReset.Hue != nil || afterReset.Icon != nil {
+		t.Fatalf("after reset = %+v, want {Mode:auto Hue:nil Icon:nil}", afterReset)
 	}
 }

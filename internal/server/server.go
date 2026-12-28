@@ -60,6 +60,12 @@ func New(cfg Config, st store.Store, static fs.FS) (*Server, error) {
 
 	// Protected API routes
 	prot := s.protect
+
+	// Appearance (GET is public so login screen and favicon load before sign-in)
+	mux.HandleFunc("GET /api/appearance", s.handleGetAppearance)
+	mux.HandleFunc("PUT /api/appearance", prot(s.handleUpdateAppearance))
+	mux.HandleFunc("/api/appearance", methodNotAllowed("GET, PUT"))
+
 	mux.HandleFunc("GET /api/bootstrap", prot(s.handleBootstrap))
 	mux.HandleFunc("/api/bootstrap", methodNotAllowed(http.MethodGet))
 

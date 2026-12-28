@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
-import { buildMediaQuery, ConflictError, getSession, UnauthorizedError } from './api'
+import { buildMediaQuery, ConflictError, getAppearance, getSession, saveAppearance, UnauthorizedError } from './api'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -26,5 +26,22 @@ describe('api client', () => {
       new Response(JSON.stringify({ error: 'Already exists' }), { status: 409 }),
     ))
     await expect(getSession()).rejects.toBeInstanceOf(ConflictError)
+  })
+
+  test('gets and saves appearance via /api/appearance', async () => {
+    const payload = { mode: 'dark' as const, hue: 210, icon: null }
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(payload), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(payload), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    expect(await getAppearance()).toEqual(payload)
+    expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/appearance', expect.any(Object))
+
+    expect(await saveAppearance(payload)).toEqual(payload)
+    expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/appearance', expect.objectContaining({
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }))
   })
 })

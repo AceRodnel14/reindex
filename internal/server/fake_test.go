@@ -20,6 +20,7 @@ type fakeStore struct {
 	artists     []store.Artist
 	memberships []store.Membership
 	media       []fakeMedia
+	appearance  *store.Appearance
 }
 
 type fakeMedia struct {
@@ -60,6 +61,36 @@ func (f *fakeStore) alloc() int64 {
 }
 
 func (f *fakeStore) Ping(_ context.Context) error { return f.pingErr }
+
+func cloneAppearance(a store.Appearance) store.Appearance {
+	out := store.Appearance{Mode: a.Mode}
+	if a.Hue != nil {
+		h := *a.Hue
+		out.Hue = &h
+	}
+	if a.Icon != nil {
+		i := *a.Icon
+		out.Icon = &i
+	}
+	return out
+}
+
+func (f *fakeStore) GetAppearance(_ context.Context) (store.Appearance, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.appearance == nil {
+		return store.DefaultAppearance(), nil
+	}
+	return cloneAppearance(*f.appearance), nil
+}
+
+func (f *fakeStore) SetAppearance(_ context.Context, a store.Appearance) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cp := cloneAppearance(a)
+	f.appearance = &cp
+	return nil
+}
 
 func (f *fakeStore) Bootstrap(ctx context.Context) (store.Bootstrap, error) {
 	drives, _ := f.ListDrives(ctx)

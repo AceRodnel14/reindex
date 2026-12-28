@@ -243,6 +243,7 @@ dialog.modal::backdrop { background: rgb(0 0 0 / 0.5); }
 .copy-buffer { position: fixed; top: 0; left: -9999px; opacity: 0; }
 .copy-buffer.visible { left: 12px; top: 12px; opacity: 1; z-index: 50; width: min(420px, 90vw); height: 80px; }
 .logo { color: var(--text); flex: none; }
+.custom-logo { object-fit: contain; }
 .brand-block .logo { margin-bottom: 6px; }
 
 /* info tooltips */
@@ -267,3 +268,7 @@ dialog.modal::backdrop { background: rgb(0 0 0 / 0.5); }
 .span-all { grid-column: 1 / -1; }
 .roster-box { padding-top: 12px; border-top: 1px solid var(--border); }
 .card-toolbar { padding: 14px; border-bottom: 1px solid var(--border); }
+
+/* appearance icon picker */
+.icon-picker { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.icon-preview { display: grid; place-items: center; width: 48px; height: 48px; flex: none; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-2); }

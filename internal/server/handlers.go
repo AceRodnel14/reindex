@@ -17,6 +17,39 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request, st stor
 	writeJSON(w, http.StatusOK, b)
 }
 
+// --- Appearance ---
+
+func (s *Server) handleGetAppearance(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.currentStore()
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "Database not ready yet. Try again shortly.")
+		return
+	}
+	a, err := st.GetAppearance(r.Context())
+	if err != nil {
+		storeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, a)
+}
+
+func (s *Server) handleUpdateAppearance(w http.ResponseWriter, r *http.Request, st store.Store) {
+	var in store.Appearance
+	if !readJSON(w, r, &in) {
+		return
+	}
+	clean, err := in.Validate()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := st.SetAppearance(r.Context(), clean); err != nil {
+		storeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, clean)
+}
+
 // --- Drives ---
 
 func (s *Server) handleListDrives(w http.ResponseWriter, r *http.Request, st store.Store) {

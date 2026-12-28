@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import {
+  getAppearance,
   getBootstrap,
   getSession,
   logout,
+  saveAppearance,
   UnauthorizedError,
+  type AppearanceData,
   type Artist,
   type Bootstrap,
   type Session,
@@ -17,6 +20,8 @@ import { Logo } from './components/Logo'
 import { Menu } from './components/Menu'
 import { Settings } from './components/Settings'
 import { ErrorNote, Icon, Modal, Spinner, errMsg } from './components/ui'
+import { applyIcon, cacheIcon, isValidIconDataUrl } from './icon'
+import { applyTheme, cacheTheme, normalizeTheme } from './theme'
 
 type Page = 'catalog' | 'people' | 'settings'
 
@@ -34,10 +39,38 @@ export function App() {
   }, [])
   useEffect(loadSession, [loadSession])
 
+  useEffect(() => {
+    let live = true
+    getAppearance().then(
+      (data) => {
+        if (!live) return
+        const theme = normalizeTheme({ mode: data.mode, hue: data.hue })
+        applyTheme(theme)
+        cacheTheme(theme)
+        const icon = isValidIconDataUrl(data.icon) ? data.icon : null
+        applyIcon(icon)
+        cacheIcon(icon)
+      },
+      () => {
+        /* Keep cached appearance if the database is still starting up. */
+      },
+    )
+    return () => { live = false }
+  }, [])
+
   const toLogin = useCallback(() => {
     setSession({ login_required: true, authenticated: false })
     setBootstrap(undefined)
   }, [])
+
+  const handleSaveAppearance = useCallback(async (data: AppearanceData) => {
+    try {
+      await saveAppearance(data)
+    } catch (e: unknown) {
+      if (e instanceof UnauthorizedError) toLogin()
+      throw e
+    }
+  }, [toLogin])
 
   const refreshBootstrap = useCallback(() => setBootToken((t) => t + 1), [])
 
@@ -142,7 +175,7 @@ export function App() {
 
       {appearance && (
         <Modal title="Appearance" onClose={() => setAppearance(false)}>
-          <Appearance />
+          <Appearance onSave={handleSaveAppearance} />
         </Modal>
       )}
     </>

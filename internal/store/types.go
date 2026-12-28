@@ -443,6 +443,9 @@ type Store interface {
 	Ping(ctx context.Context) error
 	Bootstrap(ctx context.Context) (Bootstrap, error)
 
+	GetAppearance(ctx context.Context) (Appearance, error)
+	SetAppearance(ctx context.Context, a Appearance) error
+
 	ListDrives(ctx context.Context) ([]Drive, error)
 	CreateDrive(ctx context.Context, in DriveInput) (Drive, error)
 	UpdateDrive(ctx context.Context, id int64, in DriveInput) (Drive, error)

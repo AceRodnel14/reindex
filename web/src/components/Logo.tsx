@@ -1,5 +1,20 @@
-/** Reindex archival stack mark. Uses currentColor so it follows the active theme. */
+import { useAppIcon } from '../icon'
+
+/** Reindex archival stack mark, or a user-uploaded custom SVG icon. */
 export function Logo({ height = 28 }: { height?: number }) {
+  const customIcon = useAppIcon()
+  if (customIcon) {
+    return (
+      <img
+        className="logo custom-logo"
+        src={customIcon}
+        height={height}
+        width={height}
+        alt=""
+        aria-hidden="true"
+      />
+    )
+  }
   return (
     <svg className="logo" viewBox="0 0 24 24" height={height} width={height} aria-hidden="true" focusable="false">
       <path

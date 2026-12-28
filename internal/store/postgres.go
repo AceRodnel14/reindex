@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -103,6 +104,11 @@ CREATE TABLE IF NOT EXISTS media_artists (
     PRIMARY KEY (media_id, artist_id)
 );
 CREATE INDEX IF NOT EXISTS media_artists_artist_idx ON media_artists (artist_id);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 `
 
 var defaultMediaTypes = []MediaTypeInput{
@@ -122,6 +128,8 @@ var defaultMediaTypes = []MediaTypeInput{
 type PGStore struct {
 	pool *pgxpool.Pool
 }
+
+var _ Store = (*PGStore)(nil)
 
 // Open connects to PostgreSQL, verifies connectivity, applies the schema, and
 // seeds default media types on an empty database.
@@ -970,4 +978,42 @@ func (s *PGStore) DeleteMedia(ctx context.Context, id int64) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// --- App Settings ---
+
+const appearanceSettingKey = "appearance"
+
+// GetAppearance returns the persisted app-wide appearance or defaults if unset.
+func (s *PGStore) GetAppearance(ctx context.Context) (Appearance, error) {
+	var raw string
+	err := s.pool.QueryRow(ctx, `SELECT value FROM app_settings WHERE key = $1`, appearanceSettingKey).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return DefaultAppearance(), nil
+	}
+	if err != nil {
+		return Appearance{}, err
+	}
+	var a Appearance
+	if err := json.Unmarshal([]byte(raw), &a); err != nil {
+		return Appearance{}, fmt.Errorf("decode appearance setting: %w", err)
+	}
+	if a.Mode == "" {
+		a.Mode = DefaultAppearance().Mode
+	}
+	return a, nil
+}
+
+// SetAppearance persists the app-wide appearance as JSON in app_settings.
+func (s *PGStore) SetAppearance(ctx context.Context, a Appearance) error {
+	raw, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	_, err = s.pool.Exec(ctx,
+		`INSERT INTO app_settings (key, value) VALUES ($1, $2)
+		 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+		appearanceSettingKey, string(raw),
+	)
+	return err
 }

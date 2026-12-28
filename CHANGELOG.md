@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0 - 2026-12-21
+
+- Added a custom SVG icon option in Appearance to change the in-page logo, login logo, and browser tab icon, with a one-click reset to default.
+- Appearance settings (theme mode, accent colour, and custom icon) are now saved on the server so they stay consistent across browsers and devices.
+
 ## 0.1.0 - 2026-12-07
 - Merge requests show code-check and container vulnerability reports before changes are merged. (MR !3)
 - The dashboard can show report totals and individual findings. (MR !3)
