@@ -281,7 +281,7 @@ function MediaTypesSection({ mediaTypes, sampleDrive, onRefresh }: { mediaTypes:
   const preview = suggestPath({
     mediaType: { id: 0, slug: slug.trim() || 'sample', label, pathTemplate, sortOrder: 100, createdAt: '' },
     drive: sampleDrive ?? { id: 0, name: 'Drive1', rootPath: '', notes: '', createdAt: '' },
-    groups: [{ id: 1, name: 'TWICE', pathName: '', aliases: '', notes: '', memberships: [], createdAt: '' }],
+    groups: [{ id: 1, name: 'TWICE', pathName: '', aliases: '', debutDate: '', disbandDate: '', notes: '', memberships: [], createdAt: '' }],
     primaryGroupId: 1,
     artists: [{ id: 1, name: 'Nayeon' }],
     year: 2024,

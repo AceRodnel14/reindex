@@ -35,23 +35,30 @@ CREATE TABLE IF NOT EXISTS media_types (
 CREATE UNIQUE INDEX IF NOT EXISTS media_types_slug_idx ON media_types (lower(slug));
 
 CREATE TABLE IF NOT EXISTS groups (
-    id         BIGSERIAL PRIMARY KEY,
-    name       TEXT NOT NULL,
-    path_name  TEXT NOT NULL DEFAULT '',
-    aliases    TEXT NOT NULL DEFAULT '',
-    notes      TEXT NOT NULL DEFAULT '',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    id           BIGSERIAL PRIMARY KEY,
+    name         TEXT NOT NULL,
+    path_name    TEXT NOT NULL DEFAULT '',
+    aliases      TEXT NOT NULL DEFAULT '',
+    debut_date   TEXT NOT NULL DEFAULT '',
+    disband_date TEXT NOT NULL DEFAULT '',
+    notes        TEXT NOT NULL DEFAULT '',
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE groups ADD COLUMN IF NOT EXISTS debut_date TEXT NOT NULL DEFAULT '';
+ALTER TABLE groups ADD COLUMN IF NOT EXISTS disband_date TEXT NOT NULL DEFAULT '';
 CREATE UNIQUE INDEX IF NOT EXISTS groups_name_idx ON groups (lower(name));
 
 CREATE TABLE IF NOT EXISTS artists (
     id         BIGSERIAL PRIMARY KEY,
     name       TEXT NOT NULL,
     aliases    TEXT NOT NULL DEFAULT '',
+    photo_url  TEXT NOT NULL DEFAULT '',
     notes      TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX IF NOT EXISTS artists_name_idx ON artists (lower(name));
+ALTER TABLE artists ADD COLUMN IF NOT EXISTS photo_url TEXT NOT NULL DEFAULT '';
+DROP INDEX IF EXISTS artists_name_idx;
+CREATE INDEX IF NOT EXISTS artists_name_lookup_idx ON artists (lower(name));
 
 CREATE TABLE IF NOT EXISTS group_memberships (
     id         BIGSERIAL PRIMARY KEY,
@@ -384,7 +391,7 @@ func (s *PGStore) DeleteMediaType(ctx context.Context, id int64) error {
 // ListArtists returns all artists ordered by name.
 func (s *PGStore) ListArtists(ctx context.Context) ([]Artist, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, name, aliases, notes, created_at FROM artists ORDER BY lower(name), id`)
+		`SELECT id, name, aliases, photo_url, notes, created_at FROM artists ORDER BY lower(name), id`)
 	if err != nil {
 		return nil, err
 	}
@@ -392,7 +399,7 @@ func (s *PGStore) ListArtists(ctx context.Context) ([]Artist, error) {
 	out := []Artist{}
 	for rows.Next() {
 		var a Artist
-		if err := rows.Scan(&a.ID, &a.Name, &a.Aliases, &a.Notes, &a.CreatedAt); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Aliases, &a.PhotoURL, &a.Notes, &a.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -404,10 +411,10 @@ func (s *PGStore) ListArtists(ctx context.Context) ([]Artist, error) {
 func (s *PGStore) CreateArtist(ctx context.Context, in ArtistInput) (Artist, error) {
 	var a Artist
 	err := s.pool.QueryRow(ctx,
-		`INSERT INTO artists (name, aliases, notes) VALUES ($1, $2, $3)
-		 RETURNING id, name, aliases, notes, created_at`,
-		in.Name, in.Aliases, in.Notes,
-	).Scan(&a.ID, &a.Name, &a.Aliases, &a.Notes, &a.CreatedAt)
+		`INSERT INTO artists (name, aliases, photo_url, notes) VALUES ($1, $2, $3, $4)
+		 RETURNING id, name, aliases, photo_url, notes, created_at`,
+		in.Name, in.Aliases, in.PhotoURL, in.Notes,
+	).Scan(&a.ID, &a.Name, &a.Aliases, &a.PhotoURL, &a.Notes, &a.CreatedAt)
 	if isUnique(err) {
 		return Artist{}, ErrExists
 	}
@@ -418,10 +425,10 @@ func (s *PGStore) CreateArtist(ctx context.Context, in ArtistInput) (Artist, err
 func (s *PGStore) UpdateArtist(ctx context.Context, id int64, in ArtistInput) (Artist, error) {
 	var a Artist
 	err := s.pool.QueryRow(ctx,
-		`UPDATE artists SET name = $2, aliases = $3, notes = $4 WHERE id = $1
-		 RETURNING id, name, aliases, notes, created_at`,
-		id, in.Name, in.Aliases, in.Notes,
-	).Scan(&a.ID, &a.Name, &a.Aliases, &a.Notes, &a.CreatedAt)
+		`UPDATE artists SET name = $2, aliases = $3, photo_url = $4, notes = $5 WHERE id = $1
+		 RETURNING id, name, aliases, photo_url, notes, created_at`,
+		id, in.Name, in.Aliases, in.PhotoURL, in.Notes,
+	).Scan(&a.ID, &a.Name, &a.Aliases, &a.PhotoURL, &a.Notes, &a.CreatedAt)
 	if isUnique(err) {
 		return Artist{}, ErrExists
 	}
@@ -445,7 +452,7 @@ func (s *PGStore) DeleteArtist(ctx context.Context, id int64) error {
 // ListGroups returns all groups with their membership histories.
 func (s *PGStore) ListGroups(ctx context.Context) ([]Group, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, name, path_name, aliases, notes, created_at FROM groups ORDER BY lower(name), id`)
+		`SELECT id, name, path_name, aliases, debut_date, disband_date, notes, created_at FROM groups ORDER BY lower(name), id`)
 	if err != nil {
 		return nil, err
 	}
@@ -455,7 +462,7 @@ func (s *PGStore) ListGroups(ctx context.Context) ([]Group, error) {
 	for rows.Next() {
 		var g Group
 		g.Memberships = []Membership{}
-		if err := rows.Scan(&g.ID, &g.Name, &g.PathName, &g.Aliases, &g.Notes, &g.CreatedAt); err != nil {
+		if err := rows.Scan(&g.ID, &g.Name, &g.PathName, &g.Aliases, &g.DebutDate, &g.DisbandDate, &g.Notes, &g.CreatedAt); err != nil {
 			return nil, err
 		}
 		byID[g.ID] = len(out)
@@ -491,10 +498,10 @@ func (s *PGStore) CreateGroup(ctx context.Context, in GroupInput) (Group, error)
 	var g Group
 	g.Memberships = []Membership{}
 	err := s.pool.QueryRow(ctx,
-		`INSERT INTO groups (name, path_name, aliases, notes) VALUES ($1, $2, $3, $4)
-		 RETURNING id, name, path_name, aliases, notes, created_at`,
-		in.Name, in.PathName, in.Aliases, in.Notes,
-	).Scan(&g.ID, &g.Name, &g.PathName, &g.Aliases, &g.Notes, &g.CreatedAt)
+		`INSERT INTO groups (name, path_name, aliases, debut_date, disband_date, notes) VALUES ($1, $2, $3, $4, $5, $6)
+		 RETURNING id, name, path_name, aliases, debut_date, disband_date, notes, created_at`,
+		in.Name, in.PathName, in.Aliases, in.DebutDate, in.DisbandDate, in.Notes,
+	).Scan(&g.ID, &g.Name, &g.PathName, &g.Aliases, &g.DebutDate, &g.DisbandDate, &g.Notes, &g.CreatedAt)
 	if isUnique(err) {
 		return Group{}, ErrExists
 	}
@@ -505,10 +512,10 @@ func (s *PGStore) CreateGroup(ctx context.Context, in GroupInput) (Group, error)
 func (s *PGStore) UpdateGroup(ctx context.Context, id int64, in GroupInput) (Group, error) {
 	var g Group
 	err := s.pool.QueryRow(ctx,
-		`UPDATE groups SET name = $2, path_name = $3, aliases = $4, notes = $5 WHERE id = $1
-		 RETURNING id, name, path_name, aliases, notes, created_at`,
-		id, in.Name, in.PathName, in.Aliases, in.Notes,
-	).Scan(&g.ID, &g.Name, &g.PathName, &g.Aliases, &g.Notes, &g.CreatedAt)
+		`UPDATE groups SET name = $2, path_name = $3, aliases = $4, debut_date = $5, disband_date = $6, notes = $7 WHERE id = $1
+		 RETURNING id, name, path_name, aliases, debut_date, disband_date, notes, created_at`,
+		id, in.Name, in.PathName, in.Aliases, in.DebutDate, in.DisbandDate, in.Notes,
+	).Scan(&g.ID, &g.Name, &g.PathName, &g.Aliases, &g.DebutDate, &g.DisbandDate, &g.Notes, &g.CreatedAt)
 	if isUnique(err) {
 		return Group{}, ErrExists
 	}

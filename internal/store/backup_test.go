@@ -20,13 +20,24 @@ func TestParseAndMigrateBackup(t *testing.T) {
 		}
 	})
 
-	t.Run("accepts current v1 backup", func(t *testing.T) {
+	t.Run("migrates v1 backup to v2", func(t *testing.T) {
 		raw := []byte(`{"app":"reindex","schemaVersion":1,"artists":[{"id":1,"name":"IU"}]}`)
 		p, srcVer, err := ParseAndMigrateBackup(raw)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if srcVer != 1 || len(p.Artists) != 1 || p.Artists[0].Name != "IU" {
+		if srcVer != 1 || p.SchemaVersion != CurrentBackupVersion || len(p.Artists) != 1 || p.Artists[0].Name != "IU" || p.Artists[0].PhotoURL != "" {
+			t.Fatalf("unexpected payload: %+v", p)
+		}
+	})
+
+	t.Run("accepts current v2 backup with artist photoUrl and duplicate names", func(t *testing.T) {
+		raw := []byte(`{"app":"reindex","schemaVersion":2,"artists":[{"id":1,"name":"An Yujin","aliases":"YUJIN","photoUrl":"https://example.com/a.jpg"},{"id":2,"name":"An Yujin","aliases":"YUJIN","photoUrl":"https://example.com/b.webp"}]}`)
+		p, srcVer, err := ParseAndMigrateBackup(raw)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if srcVer != 2 || len(p.Artists) != 2 || p.Artists[0].PhotoURL != "https://example.com/a.jpg" || p.Artists[1].PhotoURL != "https://example.com/b.webp" {
 			t.Fatalf("unexpected payload: %+v", p)
 		}
 	})

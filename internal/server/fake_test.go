@@ -219,12 +219,7 @@ func (f *fakeStore) ListArtists(_ context.Context) ([]store.Artist, error) {
 func (f *fakeStore) CreateArtist(_ context.Context, in store.ArtistInput) (store.Artist, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for _, a := range f.artists {
-		if strings.EqualFold(a.Name, in.Name) {
-			return store.Artist{}, store.ErrExists
-		}
-	}
-	a := store.Artist{ID: f.alloc(), Name: in.Name, Aliases: in.Aliases, Notes: in.Notes, CreatedAt: time.Now()}
+	a := store.Artist{ID: f.alloc(), Name: in.Name, Aliases: in.Aliases, PhotoURL: in.PhotoURL, Notes: in.Notes, CreatedAt: time.Now()}
 	f.artists = append(f.artists, a)
 	return a, nil
 }
@@ -236,6 +231,7 @@ func (f *fakeStore) UpdateArtist(_ context.Context, id int64, in store.ArtistInp
 		if a.ID == id {
 			f.artists[i].Name = in.Name
 			f.artists[i].Aliases = in.Aliases
+			f.artists[i].PhotoURL = in.PhotoURL
 			f.artists[i].Notes = in.Notes
 			return f.artists[i], nil
 		}
@@ -278,7 +274,7 @@ func (f *fakeStore) CreateGroup(_ context.Context, in store.GroupInput) (store.G
 			return store.Group{}, store.ErrExists
 		}
 	}
-	g := store.Group{ID: f.alloc(), Name: in.Name, PathName: in.PathName, Aliases: in.Aliases, Notes: in.Notes, Memberships: []store.Membership{}, CreatedAt: time.Now()}
+	g := store.Group{ID: f.alloc(), Name: in.Name, PathName: in.PathName, Aliases: in.Aliases, DebutDate: in.DebutDate, DisbandDate: in.DisbandDate, Notes: in.Notes, Memberships: []store.Membership{}, CreatedAt: time.Now()}
 	f.groups = append(f.groups, g)
 	return g, nil
 }
@@ -291,6 +287,8 @@ func (f *fakeStore) UpdateGroup(_ context.Context, id int64, in store.GroupInput
 			f.groups[i].Name = in.Name
 			f.groups[i].PathName = in.PathName
 			f.groups[i].Aliases = in.Aliases
+			f.groups[i].DebutDate = in.DebutDate
+			f.groups[i].DisbandDate = in.DisbandDate
 			f.groups[i].Notes = in.Notes
 			return f.groups[i], nil
 		}
@@ -544,14 +542,28 @@ func (f *fakeStore) ImportBackup(ctx context.Context, payload store.BackupPayloa
 		}
 	}
 	for _, a := range payload.Artists {
-		if _, err := f.CreateArtist(ctx, store.ArtistInput{Name: a.Name, Aliases: a.Aliases, Notes: a.Notes}); err == nil {
+		if mode == store.ImportModeMerge {
+			f.mu.Lock()
+			dup := slices.ContainsFunc(f.artists, func(ex store.Artist) bool {
+				return strings.EqualFold(ex.Name, a.Name) &&
+					strings.EqualFold(ex.Aliases, a.Aliases) &&
+					ex.PhotoURL == a.PhotoURL &&
+					strings.EqualFold(ex.Notes, a.Notes)
+			})
+			f.mu.Unlock()
+			if dup {
+				res.Artists.Skipped++
+				continue
+			}
+		}
+		if _, err := f.CreateArtist(ctx, store.ArtistInput{Name: a.Name, Aliases: a.Aliases, PhotoURL: a.PhotoURL, Notes: a.Notes}); err == nil {
 			res.Artists.Imported++
 		} else {
 			res.Artists.Skipped++
 		}
 	}
 	for _, g := range payload.Groups {
-		if _, err := f.CreateGroup(ctx, store.GroupInput{Name: g.Name, PathName: g.PathName, Aliases: g.Aliases, Notes: g.Notes}); err == nil {
+		if _, err := f.CreateGroup(ctx, store.GroupInput{Name: g.Name, PathName: g.PathName, Aliases: g.Aliases, DebutDate: g.DebutDate, DisbandDate: g.DisbandDate, Notes: g.Notes}); err == nil {
 			res.Groups.Imported++
 		} else {
 			res.Groups.Skipped++

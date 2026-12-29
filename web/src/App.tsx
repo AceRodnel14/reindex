@@ -32,6 +32,7 @@ export function App() {
   const [bootError, setBootError] = useState<string>()
   const [bootToken, setBootToken] = useState(0)
   const [page, setPage] = useState<Page>('catalog')
+  const [catalogArtistFilter, setCatalogArtistFilter] = useState('')
   const [appearance, setAppearance] = useState(false)
 
   const loadSession = useCallback(() => {
@@ -127,7 +128,7 @@ export function App() {
           <Logo height={26} /> Reindex
         </span>
         <nav aria-label="Primary">
-          <button type="button" aria-current={page === 'catalog' ? 'page' : undefined} onClick={() => setPage('catalog')}>
+          <button type="button" aria-current={page === 'catalog' ? 'page' : undefined} onClick={() => { setCatalogArtistFilter(''); setPage('catalog') }}>
             Catalog
           </button>
           <button type="button" aria-current={page === 'people' ? 'page' : undefined} onClick={() => setPage('people')}>
@@ -152,7 +153,9 @@ export function App() {
         {!bootstrap && !bootError && <Spinner label="Loading catalog" />}
         {bootstrap && page === 'catalog' && (
           <Catalog
+            key={`catalog-${catalogArtistFilter}`}
             bootstrap={bootstrap}
+            initialArtistId={catalogArtistFilter}
             onRefreshBootstrap={refreshBootstrap}
             onArtistCreated={handleArtistCreated}
             onUnauthorized={toLogin}
@@ -163,6 +166,10 @@ export function App() {
             bootstrap={bootstrap}
             onRefresh={refreshBootstrap}
             onUnauthorized={toLogin}
+            onViewArtistMedia={(aid) => {
+              setCatalogArtistFilter(String(aid))
+              setPage('catalog')
+            }}
           />
         )}
         {bootstrap && page === 'settings' && (

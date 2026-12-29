@@ -10,7 +10,7 @@ import (
 
 // CurrentBackupVersion is incremented whenever the JSON backup shape changes.
 // Older versions are upgraded step-by-step in ParseAndMigrateBackup.
-const CurrentBackupVersion = 1
+const CurrentBackupVersion = 2
 
 const maxBackupMedia = 50_000
 
@@ -93,6 +93,8 @@ func ParseAndMigrateBackup(raw []byte) (BackupPayload, int, error) {
 		switch v {
 		case 0:
 			envelope, err = migrateV0ToV1(envelope)
+		case 1:
+			envelope, err = migrateV1ToV2(envelope)
 		default:
 			return BackupPayload{}, srcVersion, fmt.Errorf("no migration path from version %d", v)
 		}
@@ -164,5 +166,11 @@ func migrateV0ToV1(env map[string]json.RawMessage) (map[string]json.RawMessage, 
 	}
 	env["app"] = json.RawMessage(`"reindex"`)
 	env["schemaVersion"] = json.RawMessage(`1`)
+	return env, nil
+}
+
+// migrateV1ToV2 upgrades v1 backups (before artist photoUrl and same-name artists) to v2.
+func migrateV1ToV2(env map[string]json.RawMessage) (map[string]json.RawMessage, error) {
+	env["schemaVersion"] = json.RawMessage(`2`)
 	return env, nil
 }

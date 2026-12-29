@@ -17,6 +17,8 @@ import {
   parseFlexibleDate,
   suggestPath,
 } from '../archival'
+import { artistOptionLabel, buildGroupsByArtist, findDuplicateArtistNames } from '../artist'
+import { ArtistPicker } from './ArtistParts'
 import { ErrorNote, errMsg } from './ui'
 
 type Props = {
@@ -69,7 +71,6 @@ export function MediaForm({
   const [groupQuery, setGroupQuery] = useState('')
   const [groupOpen, setGroupOpen] = useState(false)
   const [artistQuery, setArtistQuery] = useState('')
-  const [artistOpen, setArtistOpen] = useState(false)
   const [creatingArtist, setCreatingArtist] = useState(false)
   const [localError, setLocalError] = useState<string | null>(null)
 
@@ -90,6 +91,14 @@ export function MediaForm({
   const selectedArtists = useMemo(
     () => artistIds.map((id) => bootstrap.artists.find((a) => a.id === id)).filter((a): a is NonNullable<typeof a> => Boolean(a)),
     [bootstrap.artists, artistIds],
+  )
+  const groupsByArtist = useMemo(
+    () => buildGroupsByArtist(bootstrap.groups, false),
+    [bootstrap.groups],
+  )
+  const duplicateArtistNames = useMemo(
+    () => findDuplicateArtistNames(bootstrap.artists),
+    [bootstrap.artists],
   )
 
   const parsedYear = useMemo(() => {
@@ -223,7 +232,6 @@ export function MediaForm({
       setArtistIds((prev) => [...prev, aid])
     }
     setArtistQuery('')
-    setArtistOpen(false)
   }
 
   function removeArtistId(aid: number) {
@@ -236,11 +244,10 @@ export function MediaForm({
     setCreatingArtist(true)
     setLocalError(null)
     try {
-      const created = await createArtist({ name: clean, aliases: '', notes: '' })
+      const created = await createArtist({ name: clean, aliases: '', photoUrl: '', notes: '' })
       onArtistCreated(created)
       setArtistIds((prev) => (prev.includes(created.id) ? prev : [...prev, created.id]))
       setArtistQuery('')
-      setArtistOpen(false)
     } catch (e) {
       if (e instanceof UnauthorizedError) onUnauthorized()
       else setLocalError(errMsg(e))
@@ -271,20 +278,6 @@ export function MediaForm({
       .filter((g) => !q || g.name.toLowerCase().includes(q) || g.aliases.toLowerCase().includes(q))
       .slice(0, 12)
   }, [bootstrap.groups, groupIds, groupQuery])
-
-  const filteredArtists = useMemo(() => {
-    const q = artistQuery.trim().toLowerCase()
-    return bootstrap.artists
-      .filter((a) => !artistIds.includes(a.id))
-      .filter((a) => !q || a.name.toLowerCase().includes(q) || a.aliases.toLowerCase().includes(q))
-      .slice(0, 12)
-  }, [bootstrap.artists, artistIds, artistQuery])
-
-  const exactArtistExists = useMemo(() => {
-    const q = artistQuery.trim().toLowerCase()
-    if (!q) return true
-    return bootstrap.artists.some((a) => a.name.toLowerCase() === q)
-  }, [bootstrap.artists, artistQuery])
 
   const suggestedTags = useMemo(() => {
     const q = tagQuery.trim().toLowerCase()
@@ -544,61 +537,28 @@ export function MediaForm({
         {memberHint && <span className="hint">{memberHint}</span>}
         {selectedArtists.length > 0 && (
           <div className="chips">
-            {selectedArtists.map((a) => (
-              <span key={a.id} className="chip">
-                {a.name}
-                <button type="button" className="chip-btn" aria-label={`Remove ${a.name}`} onClick={() => removeArtistId(a.id)}>×</button>
-              </span>
-            ))}
+            {selectedArtists.map((a) => {
+              const label = artistOptionLabel(a, groupsByArtist, duplicateArtistNames)
+              return (
+                <span key={a.id} className="chip">
+                  {label}
+                  <button type="button" className="chip-btn" aria-label={`Remove ${label}`} onClick={() => removeArtistId(a.id)}>×</button>
+                </span>
+              )
+            })}
           </div>
         )}
-        <div className="combo">
-          <input
-            className="input"
-            placeholder="Search artist or type a new name to create inline..."
-            value={artistQuery}
-            onFocus={() => setArtistOpen(true)}
-            onBlur={() => window.setTimeout(() => setArtistOpen(false), 180)}
-            onChange={(e) => { setArtistQuery(e.target.value); setArtistOpen(true) }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && artistQuery.trim()) {
-                e.preventDefault()
-                if (filteredArtists.length === 1 && filteredArtists[0].name.toLowerCase() === artistQuery.trim().toLowerCase()) {
-                  addArtistId(filteredArtists[0].id)
-                } else if (!exactArtistExists) {
-                  void handleInlineCreateArtist(artistQuery)
-                } else if (filteredArtists.length > 0) {
-                  addArtistId(filteredArtists[0].id)
-                }
-              }
-            }}
-          />
-          {artistOpen && (filteredArtists.length > 0 || (artistQuery.trim() && !exactArtistExists)) && (
-            <div className="combo-list" role="listbox">
-              {filteredArtists.map((a) => (
-                <button
-                  key={a.id}
-                  type="button"
-                  className="combo-item"
-                  onMouseDown={(e) => { e.preventDefault(); addArtistId(a.id) }}
-                >
-                  <span>{a.name}</span>
-                  {a.aliases && <span className="muted">{a.aliases}</span>}
-                </button>
-              ))}
-              {artistQuery.trim() && !exactArtistExists && (
-                <button
-                  type="button"
-                  className="combo-item create"
-                  disabled={creatingArtist}
-                  onMouseDown={(e) => { e.preventDefault(); void handleInlineCreateArtist(artistQuery) }}
-                >
-                  + Create artist &ldquo;{artistQuery.trim()}&rdquo;
-                </button>
-              )}
-            </div>
-          )}
-        </div>
+        <ArtistPicker
+          artists={bootstrap.artists}
+          groupsByArtist={groupsByArtist}
+          excludeIds={artistIds}
+          value={artistQuery}
+          placeholder="Search artist or type a new name to create inline..."
+          creating={creatingArtist}
+          onValueChange={setArtistQuery}
+          onSelect={(a) => addArtistId(a.id)}
+          onCreateNew={(typed) => void handleInlineCreateArtist(typed)}
+        />
       </div>
 
       {/* Content tags (e.g. performance, talk, eng-sub) */}

@@ -33,11 +33,12 @@ export type Artist = {
   id: number
   name: string
   aliases: string
+  photoUrl: string
   notes: string
   createdAt: string
 }
 
-export type ArtistInput = { name: string; aliases: string; notes: string }
+export type ArtistInput = { name: string; aliases: string; photoUrl: string; notes: string }
 
 export type Membership = {
   id: number
@@ -57,12 +58,21 @@ export type Group = {
   name: string
   pathName: string
   aliases: string
+  debutDate: string
+  disbandDate: string
   notes: string
   memberships: Membership[]
   createdAt: string
 }
 
-export type GroupInput = { name: string; pathName: string; aliases: string; notes: string }
+export type GroupInput = {
+  name: string
+  pathName: string
+  aliases: string
+  debutDate: string
+  disbandDate: string
+  notes: string
+}
 
 export type NamedRef = { id: number; name: string }
 

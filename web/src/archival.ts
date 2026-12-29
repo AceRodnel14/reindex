@@ -79,6 +79,17 @@ export function membershipActiveFor(
   return true
 }
 
+/** Resolves a member's effective start/end dates, falling back to the group's debut/disband dates when blank. */
+export function effectiveMembershipRange(
+  m: { startDate: string; endDate: string },
+  g: { debutDate: string; disbandDate: string },
+): { startDate: string; endDate: string } {
+  return {
+    startDate: m.startDate || g.debutDate,
+    endDate: m.endDate || g.disbandDate,
+  }
+}
+
 /**
  * Returns deduplicated artist IDs active for the selected groups at mediaDate / year.
  * When no date/year is provided and a group has no open-ended memberships (disbanded),
@@ -95,7 +106,10 @@ export function activeMembersForGroups(
   for (const gid of groupIds) {
     const g = allGroups.find((x) => x.id === gid)
     if (!g) continue
-    let matched = g.memberships.filter((m) => membershipActiveFor(m.startDate, m.endDate, mediaDate, year))
+    let matched = g.memberships.filter((m) => {
+      const eff = effectiveMembershipRange(m, g)
+      return membershipActiveFor(eff.startDate, eff.endDate, mediaDate, year)
+    })
     if (matched.length === 0 && !mediaDate && year === null) {
       matched = g.memberships
     }

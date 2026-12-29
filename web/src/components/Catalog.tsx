@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import {
   createMedia,
@@ -16,17 +16,19 @@ import {
   type SortBy,
   type SortOrder,
 } from '../api'
+import { artistOptionLabel, buildGroupsByArtist, findDuplicateArtistNames } from '../artist'
 import { MediaForm } from './MediaForm'
 import { ConfirmDialog, CopyButton, ErrorNote, Modal, Spinner, errMsg } from './ui'
 
 type Props = {
   bootstrap: Bootstrap
+  initialArtistId?: string
   onRefreshBootstrap: () => void
   onArtistCreated: (artist: Artist) => void
   onUnauthorized: () => void
 }
 
-export function Catalog({ bootstrap, onRefreshBootstrap, onArtistCreated, onUnauthorized }: Props) {
+export function Catalog({ bootstrap, initialArtistId = '', onRefreshBootstrap, onArtistCreated, onUnauthorized }: Props) {
   const [items, setItems] = useState<Media[]>()
   const [loadError, setLoadError] = useState<string>()
   const [search, setSearch] = useState('')
@@ -34,7 +36,7 @@ export function Catalog({ bootstrap, onRefreshBootstrap, onArtistCreated, onUnau
   const [driveId, setDriveId] = useState('')
   const [mediaTypeId, setMediaTypeId] = useState('')
   const [groupId, setGroupId] = useState('')
-  const [artistId, setArtistId] = useState('')
+  const [artistId, setArtistId] = useState(initialArtistId)
   const [tag, setTag] = useState('')
   const [year, setYear] = useState('')
   const [duplicatesOnly, setDuplicatesOnly] = useState(false)
@@ -50,6 +52,15 @@ export function Catalog({ bootstrap, onRefreshBootstrap, onArtistCreated, onUnau
   const [confirmDelete, setConfirmDelete] = useState<Media | null>(null)
 
   const reload = useCallback(() => setToken((t) => t + 1), [])
+
+  const groupsByArtist = useMemo(
+    () => buildGroupsByArtist(bootstrap.groups, false),
+    [bootstrap.groups],
+  )
+  const duplicateArtistNames = useMemo(
+    () => findDuplicateArtistNames(bootstrap.artists),
+    [bootstrap.artists],
+  )
 
   useEffect(() => {
     const t = window.setTimeout(() => setQ(search), 220)
@@ -194,7 +205,11 @@ export function Catalog({ bootstrap, onRefreshBootstrap, onArtistCreated, onUnau
           </select>
           <select className="input" aria-label="Filter by artist" value={artistId} onChange={(e) => setArtistId(e.target.value)}>
             <option value="">All artists</option>
-            {bootstrap.artists.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            {bootstrap.artists.map((a) => (
+              <option key={a.id} value={a.id}>
+                {artistOptionLabel(a, groupsByArtist, duplicateArtistNames)}
+              </option>
+            ))}
           </select>
           <input
             className="input mono"

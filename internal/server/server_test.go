@@ -364,3 +364,104 @@ func TestAppearanceAPI(t *testing.T) {
 		t.Fatalf("after reset = %+v, want {Mode:auto Hue:nil Icon:nil}", afterReset)
 	}
 }
+
+func TestArtistPhotosAndDuplicateNames(t *testing.T) {
+	cfg, _ := LoadConfig(func(string) string { return "" })
+	srv, err := New(cfg, newFakeStore(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// CSP permits external artist photos.
+	health := doJSON(t, srv, http.MethodGet, "/healthz", nil)
+	if csp := health.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "img-src 'self' data: https: http:") {
+		t.Fatalf("CSP = %q, want img-src allowing https: and http:", csp)
+	}
+
+	// Reject unsupported photo URLs.
+	bad := doJSON(t, srv, http.MethodPost, "/api/artists", map[string]string{
+		"name":     "An Yujin",
+		"photoUrl": "https://example.com/not-an-image.svg",
+	})
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("invalid photoUrl: got %d, want 400", bad.Code)
+	}
+
+	// Two artists with the same name and alias but distinct photos succeed with unique IDs.
+	r1 := doJSON(t, srv, http.MethodPost, "/api/artists", map[string]string{
+		"name":     "An Yujin",
+		"aliases":  "YUJIN",
+		"photoUrl": "https://kprofiles.com/wp-content/uploads/2021/11/YUJIN-2.jpg",
+		"notes":    "IVE",
+	})
+	if r1.Code != http.StatusCreated {
+		t.Fatalf("create first artist: %d %s", r1.Code, r1.Body.String())
+	}
+	var a1 store.Artist
+	_ = json.NewDecoder(r1.Body).Decode(&a1)
+
+	r2 := doJSON(t, srv, http.MethodPost, "/api/artists", map[string]string{
+		"name":     "An Yujin",
+		"aliases":  "YUJIN",
+		"photoUrl": "https://i.mydramalist.com/VXx6Ex_5c.jpg",
+		"notes":    "Actress",
+	})
+	if r2.Code != http.StatusCreated {
+		t.Fatalf("create second namesake artist: %d %s", r2.Code, r2.Body.String())
+	}
+	var a2 store.Artist
+	_ = json.NewDecoder(r2.Body).Decode(&a2)
+
+	if a1.ID == a2.ID || a1.PhotoURL == a2.PhotoURL {
+		t.Fatalf("expected distinct namesake artists, got a1=%+v a2=%+v", a1, a2)
+	}
+
+	// Update photoUrl to a webp image.
+	upd := doJSON(t, srv, http.MethodPut, "/api/artists/4", map[string]string{
+		"name":     a2.Name,
+		"aliases":  a2.Aliases,
+		"photoUrl": "https://example.com/portrait.webp",
+		"notes":    a2.Notes,
+	})
+	if upd.Code != http.StatusOK {
+		t.Fatalf("update artist photoUrl: %d %s", upd.Code, upd.Body.String())
+	}
+	var updated store.Artist
+	_ = json.NewDecoder(upd.Body).Decode(&updated)
+	if updated.PhotoURL != "https://example.com/portrait.webp" {
+		t.Fatalf("updated photoUrl = %q, want webp URL", updated.PhotoURL)
+	}
+}
+
+func TestGroupDebutAndDisbandDates(t *testing.T) {
+	cfg, _ := LoadConfig(func(string) string { return "" })
+	srv, err := New(cfg, newFakeStore(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Reject disbandDate earlier than debutDate.
+	bad := doJSON(t, srv, http.MethodPost, "/api/groups", map[string]string{
+		"name":        "BadDates",
+		"debutDate":   "2021-12-01",
+		"disbandDate": "2020-01-01",
+	})
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("disband before debut: got %d, want 400", bad.Code)
+	}
+
+	// YYMMDD dates normalize cleanly to YYYY-MM-DD.
+	created := doJSON(t, srv, http.MethodPost, "/api/groups", map[string]string{
+		"name":        "IZ*ONE",
+		"debutDate":   "181029",
+		"disbandDate": "210429",
+	})
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create group with dates: %d %s", created.Code, created.Body.String())
+	}
+	var g store.Group
+	_ = json.NewDecoder(created.Body).Decode(&g)
+	if g.DebutDate != "2018-10-29" || g.DisbandDate != "2021-04-29" {
+		t.Fatalf("got debut=%q disband=%q, want 2018-10-29 / 2021-04-29", g.DebutDate, g.DisbandDate)
+	}
+}

@@ -272,3 +272,64 @@ dialog.modal::backdrop { background: rgb(0 0 0 / 0.5); }
 /* appearance icon picker */
 .icon-picker { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .icon-preview { display: grid; place-items: center; width: 48px; height: 48px; flex: none; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-2); }
+
+/* artist avatars, compact profile popup, collapsible groups, and thumbnail picker */
+.avatar { display: inline-block; flex: none; object-fit: cover; object-position: 50% 20%; border-radius: 7px; border: 1px solid var(--border-strong); background: var(--surface-2); }
+.avatar-sm { width: 28px; height: 28px; font-size: 11px; }
+.avatar-md { width: 44px; height: 44px; font-size: 13px; }
+.avatar-lg { width: 72px; height: 72px; font-size: 20px; border-radius: 10px; }
+.avatar-fallback { display: inline-grid; place-items: center; font-weight: 700; color: var(--accent); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 30%, var(--border)); letter-spacing: 0.02em; user-select: none; }
+
+.profile-head { display: flex; align-items: flex-start; gap: 14px; }
+.profile-meta { display: grid; gap: 6px; min-width: 0; }
+.profile-notes { font-size: 14px; white-space: pre-wrap; word-break: break-word; }
+.profile-url { font-size: 12px; color: var(--accent); text-decoration: underline; word-break: break-all; }
+
+.group-card { padding: 0; }
+.group-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 20px;
+  border-radius: calc(var(--radius) - 1px);
+  background:
+    radial-gradient(520px 140px at 8% 0%, color-mix(in srgb, var(--bar-a) 20%, transparent), transparent 72%),
+    radial-gradient(460px 140px at 92% 100%, color-mix(in srgb, var(--bar-b) 16%, transparent), transparent 75%),
+    linear-gradient(115deg, color-mix(in srgb, var(--bar-a) 13%, var(--surface)), color-mix(in srgb, var(--bar-b) 7%, var(--surface)));
+}
+.group-card.open .group-card-head {
+  border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--bar-a) 20%, var(--border));
+}
+.group-card-head .badge:not(.muted-pill) {
+  background: color-mix(in srgb, var(--surface) 78%, var(--accent-soft));
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
+}
+.group-card-body { padding: 16px 20px 20px; }
+
+.group-head-main { min-width: 0; flex: 1 1 240px; }
+.group-toggle { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.group-toggle:hover .group-toggle-name { color: var(--accent); }
+.group-toggle-name { font-size: 1.05rem; font-weight: 700; }
+.group-sub { padding-left: 24px; }
+
+.roster-artist { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.artist-row-clickable { cursor: pointer; }
+.artist-name-cell { display: inline-flex; align-items: center; gap: 7px; }
+.artist-name-btn { padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-weight: 700; text-align: left; cursor: pointer; }
+.artist-name-btn:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.photo-flag { display: inline-flex; align-items: center; color: var(--muted); }
+
+.photo-field-row { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.photo-preview-btn { margin-bottom: 4px; }
+.picked-artist { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--border); }
+.new-artist-box { padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--border); }
+
+.combo-artist { align-items: center; }
+.combo-artist-left { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.combo-artist-text { display: grid; min-width: 0; }
+.combo-artist-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.combo-artist-sub { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.combo-artist-group { font-size: 12px; color: var(--muted); flex: none; max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
 export const errMsg = (e: unknown): string => (e instanceof Error ? e.message : 'Something went wrong')
 
-type IconName = 'copy' | 'x' | 'check' | 'logout' | 'user' | 'alert'
+type IconName = 'copy' | 'x' | 'check' | 'logout' | 'user' | 'alert' | 'image' | 'chevronRight' | 'chevronDown'
 const PATHS: Record<IconName, string> = {
   copy: 'M9 9h10v12H9zM5 15V3h10',
   x: 'M6 6l12 12M18 6L6 18',
@@ -10,6 +10,9 @@ const PATHS: Record<IconName, string> = {
   logout: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10',
   user: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0',
   alert: 'M12 4l9 16H3zM12 10v4M12 17v.5',
+  image: 'M4 5h16a1 1 0 011 1v12a1 1 0 01-1 1H4a1 1 0 01-1-1V6a1 1 0 011-1zM8.5 10.5a1 1 0 100-2 1 1 0 000 2zM21 15l-5-5L5 19',
+  chevronRight: 'M9 6l6 6-6 6',
+  chevronDown: 'M6 9l6 6 6-6',
 }
 export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
   return (

@@ -4,6 +4,8 @@ package store
 import (
 	"context"
 	"errors"
+	"net/url"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -30,6 +32,7 @@ const (
 	MaxTags     = 30
 	MaxQuery    = 200
 	MaxTemplate = 300
+	MaxPhotoURL = 2000
 )
 
 // Drive is an optional archival storage drive/root.
@@ -124,15 +127,43 @@ type Artist struct {
 	ID        int64     `json:"id"`
 	Name      string    `json:"name"`
 	Aliases   string    `json:"aliases"`
+	PhotoURL  string    `json:"photoUrl"`
 	Notes     string    `json:"notes"`
 	CreatedAt time.Time `json:"createdAt"`
 }
 
 // ArtistInput is the editable part of an artist.
 type ArtistInput struct {
-	Name    string `json:"name"`
-	Aliases string `json:"aliases"`
-	Notes   string `json:"notes"`
+	Name     string `json:"name"`
+	Aliases  string `json:"aliases"`
+	PhotoURL string `json:"photoUrl"`
+	Notes    string `json:"notes"`
+}
+
+// ValidatePhotoURL trims and validates an optional external image URL.
+// Empty values are allowed; non-empty values must be http(s) URLs pointing to
+// a .jpg, .jpeg, .png, or .webp image.
+func ValidatePhotoURL(raw string) (string, error) {
+	cleaned := strings.TrimSpace(raw)
+	if cleaned == "" {
+		return "", nil
+	}
+	if utf8.RuneCountInString(cleaned) > MaxPhotoURL {
+		return "", errors.New("photo URL is too long")
+	}
+	if strings.ContainsAny(cleaned, " \t\r\n") {
+		return "", errors.New("photo URL cannot contain spaces")
+	}
+	u, err := url.Parse(cleaned)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", errors.New("photo URL must be an http(s) link to a .jpg, .jpeg, .png, or .webp image")
+	}
+	switch strings.ToLower(path.Ext(u.Path)) {
+	case ".jpg", ".jpeg", ".png", ".webp":
+		return cleaned, nil
+	default:
+		return "", errors.New("photo URL must end in .jpg, .jpeg, .png, or .webp")
+	}
 }
 
 // Validate trims and checks ArtistInput.
@@ -140,6 +171,11 @@ func (in *ArtistInput) Validate() error {
 	in.Name = strings.TrimSpace(in.Name)
 	in.Aliases = strings.TrimSpace(in.Aliases)
 	in.Notes = strings.TrimSpace(in.Notes)
+	photoURL, err := ValidatePhotoURL(in.PhotoURL)
+	if err != nil {
+		return err
+	}
+	in.PhotoURL = photoURL
 	switch {
 	case in.Name == "":
 		return errors.New("artist name is required")
@@ -204,6 +240,8 @@ type Group struct {
 	Name        string       `json:"name"`
 	PathName    string       `json:"pathName"`
 	Aliases     string       `json:"aliases"`
+	DebutDate   string       `json:"debutDate"`
+	DisbandDate string       `json:"disbandDate"`
 	Notes       string       `json:"notes"`
 	Memberships []Membership `json:"memberships"`
 	CreatedAt   time.Time    `json:"createdAt"`
@@ -219,10 +257,12 @@ func (g Group) PathSegment() string {
 
 // GroupInput is the editable part of a group.
 type GroupInput struct {
-	Name     string `json:"name"`
-	PathName string `json:"pathName"`
-	Aliases  string `json:"aliases"`
-	Notes    string `json:"notes"`
+	Name        string `json:"name"`
+	PathName    string `json:"pathName"`
+	Aliases     string `json:"aliases"`
+	DebutDate   string `json:"debutDate"`
+	DisbandDate string `json:"disbandDate"`
+	Notes       string `json:"notes"`
 }
 
 // Validate trims and checks GroupInput.
@@ -245,6 +285,19 @@ func (in *GroupInput) Validate() error {
 	case utf8.RuneCountInString(in.Notes) > MaxNotes:
 		return errors.New("notes are too long")
 	}
+	debut, err := ParseFlexibleDate(in.DebutDate)
+	if err != nil {
+		return errors.New("debut date: " + err.Error())
+	}
+	disband, err := ParseFlexibleDate(in.DisbandDate)
+	if err != nil {
+		return errors.New("disband date: " + err.Error())
+	}
+	if err := ValidateDateRange(debut, disband); err != nil {
+		return err
+	}
+	in.DebutDate = debut
+	in.DisbandDate = disband
 	return nil
 }
 

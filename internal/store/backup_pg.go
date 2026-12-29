@@ -59,7 +59,7 @@ func (s *PGStore) ImportBackup(ctx context.Context, payload BackupPayload, sourc
 	if err != nil {
 		return ImportResult{}, err
 	}
-	artistByName, err := loadNameMap(ctx, tx, `SELECT id, lower(name) FROM artists`)
+	artistByKey, artistByName, err := loadArtistMaps(ctx, tx)
 	if err != nil {
 		return ImportResult{}, err
 	}
@@ -132,48 +132,70 @@ func (s *PGStore) ImportBackup(ctx context.Context, payload BackupPayload, sourc
 	}
 
 	// 3. Artists
-	ensureArtist := func(name, aliases, notes string, oldID int64) (int64, bool, error) {
-		in := ArtistInput{Name: name, Aliases: aliases, Notes: notes}
+	insertArtist := func(in ArtistInput, oldID int64) (int64, error) {
+		var id int64
+		if err := tx.QueryRow(ctx,
+			`INSERT INTO artists (name, aliases, photo_url, notes) VALUES ($1, $2, $3, $4) RETURNING id`,
+			in.Name, in.Aliases, in.PhotoURL, in.Notes,
+		).Scan(&id); err != nil {
+			return 0, err
+		}
+		key := makeArtistKey(in.Name, in.Aliases, in.PhotoURL, in.Notes)
+		artistByKey[key] = id
+		nameKey := strings.ToLower(in.Name)
+		if _, exists := artistByName[nameKey]; !exists {
+			artistByName[nameKey] = id
+		}
+		if oldID > 0 {
+			oldArtistID[oldID] = id
+		}
+		return id, nil
+	}
+
+	ensureArtistByName := func(name string, oldID int64) (int64, bool, error) {
+		in := ArtistInput{Name: name}
 		if err := in.Validate(); err != nil {
 			return 0, false, err
 		}
-		key := strings.ToLower(in.Name)
-		if existing, ok := artistByName[key]; ok {
+		nameKey := strings.ToLower(in.Name)
+		if existing, ok := artistByName[nameKey]; ok {
 			if oldID > 0 {
 				oldArtistID[oldID] = existing
 			}
 			return existing, false, nil
 		}
-		var id int64
-		if err := tx.QueryRow(ctx,
-			`INSERT INTO artists (name, aliases, notes) VALUES ($1, $2, $3) RETURNING id`,
-			in.Name, in.Aliases, in.Notes,
-		).Scan(&id); err != nil {
+		id, err := insertArtist(in, oldID)
+		if err != nil {
 			return 0, false, err
-		}
-		artistByName[key] = id
-		if oldID > 0 {
-			oldArtistID[oldID] = id
 		}
 		return id, true, nil
 	}
 
 	for _, a := range payload.Artists {
-		_, created, err := ensureArtist(a.Name, a.Aliases, a.Notes, a.ID)
-		if err != nil {
+		in := ArtistInput{Name: a.Name, Aliases: a.Aliases, PhotoURL: a.PhotoURL, Notes: a.Notes}
+		if err := in.Validate(); err != nil {
 			res.Artists.Invalid++
 			continue
 		}
-		if created {
-			res.Artists.Imported++
-		} else {
-			res.Artists.Skipped++
+		key := makeArtistKey(in.Name, in.Aliases, in.PhotoURL, in.Notes)
+		if mode == ImportModeMerge {
+			if existing, ok := artistByKey[key]; ok {
+				if a.ID > 0 {
+					oldArtistID[a.ID] = existing
+				}
+				res.Artists.Skipped++
+				continue
+			}
 		}
+		if _, err := insertArtist(in, a.ID); err != nil {
+			return ImportResult{}, err
+		}
+		res.Artists.Imported++
 	}
 
 	// 4. Groups
-	ensureGroup := func(name, pathName, aliases, notes string, oldID int64) (int64, bool, error) {
-		in := GroupInput{Name: name, PathName: pathName, Aliases: aliases, Notes: notes}
+	ensureGroup := func(name, pathName, aliases, debutDate, disbandDate, notes string, oldID int64) (int64, bool, error) {
+		in := GroupInput{Name: name, PathName: pathName, Aliases: aliases, DebutDate: debutDate, DisbandDate: disbandDate, Notes: notes}
 		if err := in.Validate(); err != nil {
 			return 0, false, err
 		}
@@ -186,8 +208,8 @@ func (s *PGStore) ImportBackup(ctx context.Context, payload BackupPayload, sourc
 		}
 		var id int64
 		if err := tx.QueryRow(ctx,
-			`INSERT INTO groups (name, path_name, aliases, notes) VALUES ($1, $2, $3, $4) RETURNING id`,
-			in.Name, in.PathName, in.Aliases, in.Notes,
+			`INSERT INTO groups (name, path_name, aliases, debut_date, disband_date, notes) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+			in.Name, in.PathName, in.Aliases, in.DebutDate, in.DisbandDate, in.Notes,
 		).Scan(&id); err != nil {
 			return 0, false, err
 		}
@@ -199,7 +221,7 @@ func (s *PGStore) ImportBackup(ctx context.Context, payload BackupPayload, sourc
 	}
 
 	for _, g := range payload.Groups {
-		_, created, err := ensureGroup(g.Name, g.PathName, g.Aliases, g.Notes, g.ID)
+		_, created, err := ensureGroup(g.Name, g.PathName, g.Aliases, g.DebutDate, g.DisbandDate, g.Notes, g.ID)
 		if err != nil {
 			res.Groups.Invalid++
 			continue
@@ -227,7 +249,7 @@ func (s *PGStore) ImportBackup(ctx context.Context, payload BackupPayload, sourc
 			}
 			if aid == 0 && strings.TrimSpace(m.ArtistName) != "" {
 				var created bool
-				aid, created, err = ensureArtist(m.ArtistName, "", "", m.ArtistID)
+				aid, created, err = ensureArtistByName(m.ArtistName, m.ArtistID)
 				if err != nil {
 					res.Memberships.Invalid++
 					continue
@@ -330,7 +352,7 @@ func (s *PGStore) ImportBackup(ctx context.Context, payload BackupPayload, sourc
 			gid := int64(0)
 			if strings.TrimSpace(gref.Name) != "" {
 				var created bool
-				gid, created, err = ensureGroup(gref.Name, "", "", "", gref.ID)
+				gid, created, err = ensureGroup(gref.Name, "", "", "", "", "", gref.ID)
 				if err != nil {
 					continue
 				}
@@ -356,17 +378,18 @@ func (s *PGStore) ImportBackup(ctx context.Context, payload BackupPayload, sourc
 		artistIDs := make([]int64, 0, len(m.Artists))
 		for _, aref := range m.Artists {
 			aid := int64(0)
-			if strings.TrimSpace(aref.Name) != "" {
+			if aref.ID > 0 {
+				aid = oldArtistID[aref.ID]
+			}
+			if aid == 0 && strings.TrimSpace(aref.Name) != "" {
 				var created bool
-				aid, created, err = ensureArtist(aref.Name, "", "", aref.ID)
+				aid, created, err = ensureArtistByName(aref.Name, aref.ID)
 				if err != nil {
 					continue
 				}
 				if created {
 					res.Artists.Imported++
 				}
-			} else if aref.ID > 0 {
-				aid = oldArtistID[aref.ID]
 			}
 			if aid > 0 {
 				artistIDs = append(artistIDs, aid)
@@ -439,4 +462,46 @@ func loadNameMap(ctx context.Context, tx pgx.Tx, query string) (map[string]int64
 		out[key] = id
 	}
 	return out, rows.Err()
+}
+
+type artistKey struct {
+	name     string
+	aliases  string
+	photoURL string
+	notes    string
+}
+
+func makeArtistKey(name, aliases, photoURL, notes string) artistKey {
+	return artistKey{
+		name:     strings.ToLower(strings.TrimSpace(name)),
+		aliases:  strings.ToLower(strings.TrimSpace(aliases)),
+		photoURL: strings.TrimSpace(photoURL),
+		notes:    strings.ToLower(strings.TrimSpace(notes)),
+	}
+}
+
+func loadArtistMaps(ctx context.Context, tx pgx.Tx) (map[artistKey]int64, map[string]int64, error) {
+	rows, err := tx.Query(ctx, `SELECT id, name, aliases, photo_url, notes FROM artists ORDER BY id`)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	byKey := map[artistKey]int64{}
+	byName := map[string]int64{}
+	for rows.Next() {
+		var id int64
+		var name, aliases, photoURL, notes string
+		if err := rows.Scan(&id, &name, &aliases, &photoURL, &notes); err != nil {
+			return nil, nil, err
+		}
+		key := makeArtistKey(name, aliases, photoURL, notes)
+		if _, ok := byKey[key]; !ok {
+			byKey[key] = id
+		}
+		nameKey := strings.ToLower(strings.TrimSpace(name))
+		if _, ok := byName[nameKey]; !ok {
+			byName[nameKey] = id
+		}
+	}
+	return byKey, byName, rows.Err()
 }

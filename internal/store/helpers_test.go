@@ -143,3 +143,39 @@ func TestSuggestPath(t *testing.T) {
 		}
 	}
 }
+
+func TestValidatePhotoURL(t *testing.T) {
+	cases := []struct {
+		name    string
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{"empty allowed", "", "", false},
+		{"whitespace trims to empty", "   ", "", false},
+		{"kprofiles jpg", "https://kprofiles.com/wp-content/uploads/2021/11/YUJIN-2.jpg", "https://kprofiles.com/wp-content/uploads/2021/11/YUJIN-2.jpg", false},
+		{"asianwiki jpg", "https://asianwiki.com/images/f/fd/Ko_Yoon-Jung-P1.jpg", "https://asianwiki.com/images/f/fd/Ko_Yoon-Jung-P1.jpg", false},
+		{"mydramalist jpg", "https://i.mydramalist.com/VXx6Ex_5c.jpg", "https://i.mydramalist.com/VXx6Ex_5c.jpg", false},
+		{"png with query", "https://cdn.example.com/artist.PNG?w=200", "https://cdn.example.com/artist.PNG?w=200", false},
+		{"webp over http", "http://192.0.2.10:8080/photos/pic.webp", "http://192.0.2.10:8080/photos/pic.webp", false},
+		{"jpeg trimmed", "  https://example.com/a.jpeg  ", "https://example.com/a.jpeg", false},
+		{"reject javascript scheme", "javascript:alert(1).jpg", "", true},
+		{"reject data url", "data:image/png;base64,AAAA.png", "", true},
+		{"reject relative path", "/images/yujin.jpg", "", true},
+		{"reject svg extension", "https://example.com/a.svg", "", true},
+		{"reject html page", "https://example.com/profile.html", "", true},
+		{"reject no extension", "https://example.com/image", "", true},
+		{"reject embedded space", "https://example.com/my photo.jpg", "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ValidatePhotoURL(tc.in)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("ValidatePhotoURL(%q) err=%v wantErr=%v", tc.in, err, tc.wantErr)
+			}
+			if got != tc.want {
+				t.Fatalf("ValidatePhotoURL(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}

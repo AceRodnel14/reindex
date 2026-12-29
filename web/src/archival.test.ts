@@ -30,14 +30,14 @@ describe('archival helpers', () => {
   test('activeMembersForGroups filters by date and deduplicates across groups', () => {
     const groups: Group[] = [
       {
-        id: 1, name: 'G1', pathName: '', aliases: '', notes: '', createdAt: '',
+        id: 1, name: 'G1', pathName: '', aliases: '', debutDate: '', disbandDate: '', notes: '', createdAt: '',
         memberships: [
           { id: 1, groupId: 1, artistId: 10, artistName: 'A', startDate: '2018', endDate: '2020', notes: '', createdAt: '' },
           { id: 2, groupId: 1, artistId: 11, artistName: 'B', startDate: '2018', endDate: '', notes: '', createdAt: '' },
         ],
       },
       {
-        id: 2, name: 'G2', pathName: '', aliases: '', notes: '', createdAt: '',
+        id: 2, name: 'G2', pathName: '', aliases: '', debutDate: '', disbandDate: '', notes: '', createdAt: '',
         memberships: [
           { id: 3, groupId: 2, artistId: 11, artistName: 'B', startDate: '2021', endDate: '', notes: '', createdAt: '' },
           { id: 4, groupId: 2, artistId: 12, artistName: 'C', startDate: '2022', endDate: '', notes: '', createdAt: '' },
@@ -46,6 +46,31 @@ describe('archival helpers', () => {
     ]
     expect(activeMembersForGroups(groups, [1, 2], '2021-09-01', 2021)).toEqual([11])
     expect(activeMembersForGroups(groups, [1, 2], '2023-01-01', 2023)).toEqual([11, 12])
+  })
+
+  test('activeMembersForGroups inherits group debut/disband dates and allows member overrides', () => {
+    const groups: Group[] = [
+      {
+        id: 1,
+        name: 'ProjectGroup',
+        pathName: '',
+        aliases: '',
+        debutDate: '2018-10-29',
+        disbandDate: '2021-04-29',
+        notes: '',
+        createdAt: '',
+        memberships: [
+          // Blank start/end inherits group debut and disband dates
+          { id: 1, groupId: 1, artistId: 10, artistName: 'FullRun', startDate: '', endDate: '', notes: '', createdAt: '' },
+          // Member who left early overrides only endDate
+          { id: 2, groupId: 1, artistId: 11, artistName: 'LeftEarly', startDate: '', endDate: '2020-01-01', notes: '', createdAt: '' },
+        ],
+      },
+    ]
+    expect(activeMembersForGroups(groups, [1], '2018-01-01', 2018)).toEqual([])
+    expect(activeMembersForGroups(groups, [1], '2019-06-01', 2019)).toEqual([10, 11])
+    expect(activeMembersForGroups(groups, [1], '2020-06-01', 2020)).toEqual([10])
+    expect(activeMembersForGroups(groups, [1], '2022-01-01', 2022)).toEqual([])
   })
 
   test('suggestPath handles group, solo fallback, multi-group, and no drive', () => {
@@ -58,8 +83,8 @@ describe('archival helpers', () => {
       pathTemplate: '{drive}/{media_type}/{year}/', sortOrder: 20, createdAt: '',
     }
     const drive: Drive = { id: 1, name: 'Archive-01', rootPath: '', notes: '', createdAt: '' }
-    const g1: Group = { id: 1, name: 'TWICE', pathName: '', aliases: '', notes: '', memberships: [], createdAt: '' }
-    const g2: Group = { id: 2, name: 'ITZY', pathName: '', aliases: '', notes: '', memberships: [], createdAt: '' }
+    const g1: Group = { id: 1, name: 'TWICE', pathName: '', aliases: '', debutDate: '', disbandDate: '', notes: '', memberships: [], createdAt: '' }
+    const g2: Group = { id: 2, name: 'ITZY', pathName: '', aliases: '', debutDate: '', disbandDate: '', notes: '', memberships: [], createdAt: '' }
 
     expect(suggestPath({ mediaType: perf, drive, groups: [g1], primaryGroupId: 1, artists: [], year: 2023 }))
       .toBe('Archive-01/performance/TWICE/2023/')
