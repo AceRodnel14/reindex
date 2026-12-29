@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 - 2026-12-29
+
+- Security update: updated text-processing dependencies and the container runtime base image to resolve known denial-of-service vulnerabilities and refresh root certificates and timezone data.
+
 ## 0.3.0 - 2026-12-29
 
 - Artists now support optional photo links (`.jpg`, `.jpeg`, `.png`, `.webp`) and "Other Names" (birth name, stage names, nicknames), and multiple artists can share the same name and other names while staying distinguishable by photo, group, and notes.
