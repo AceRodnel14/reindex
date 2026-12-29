@@ -21,19 +21,38 @@ var (
 	ErrValidation  = errors.New("invalid input")
 )
 
-// Field length limits.
+// Field length limits and defaults.
 const (
-	MaxName     = 160
-	MaxSlug     = 80
-	MaxTitle    = 400
-	MaxPath     = 1000
-	MaxNotes    = 2000
-	MaxTag      = 60
-	MaxTags     = 30
-	MaxQuery    = 200
-	MaxTemplate = 300
-	MaxPhotoURL = 2000
+	MaxName         = 160
+	MaxSlug         = 80
+	MaxTitle        = 400
+	MaxPath         = 1000
+	MaxNotes        = 2000
+	MaxTag          = 60
+	MaxTags         = 30
+	MaxQuery        = 200
+	MaxTemplate     = 300
+	MaxPhotoURL     = 2000
+	DefaultLanguage = "int"
 )
+
+// NormalizeLanguage trims and lowercases an optional 3-letter language code
+// (e.g. "eng", "kor"). Empty values default to DefaultLanguage ("int").
+func NormalizeLanguage(raw string) (string, error) {
+	s := strings.TrimSpace(strings.ToLower(raw))
+	if s == "" {
+		return DefaultLanguage, nil
+	}
+	if len(s) != 3 {
+		return "", errors.New("language must be a 3-letter code (e.g. eng, kor, int)")
+	}
+	for i := range len(s) {
+		if s[i] < 'a' || s[i] > 'z' {
+			return "", errors.New("language must be a 3-letter code (e.g. eng, kor, int)")
+		}
+	}
+	return s, nil
+}
 
 // Drive is an optional archival storage drive/root.
 type Drive struct {
@@ -321,6 +340,7 @@ type Media struct {
 	MediaDate      string     `json:"mediaDate"`
 	Year           *int       `json:"year"`
 	EndYear        *int       `json:"endYear"`
+	Language       string     `json:"language"`
 	Path           string     `json:"path"`
 	SuggestedPath  string     `json:"suggestedPath"`
 	PathDiffers    bool       `json:"pathDiffers"`
@@ -354,6 +374,7 @@ type MediaInput struct {
 	MediaDate      string   `json:"mediaDate"`
 	Year           *int     `json:"year"`
 	EndYear        *int     `json:"endYear"`
+	Language       string   `json:"language"`
 	Path           string   `json:"path"`
 	GroupIDs       []int64  `json:"groupIds"`
 	ArtistIDs      []int64  `json:"artistIds"`
@@ -366,6 +387,11 @@ func (in *MediaInput) Validate() error {
 	in.Title = strings.TrimSpace(in.Title)
 	in.Path = CleanPath(in.Path)
 	in.Notes = strings.TrimSpace(in.Notes)
+	lang, err := NormalizeLanguage(in.Language)
+	if err != nil {
+		return err
+	}
+	in.Language = lang
 	switch {
 	case in.Title == "":
 		return errors.New("title is required")
@@ -473,6 +499,7 @@ type MediaFilter struct {
 	GroupID        *int64
 	ArtistID       *int64
 	Tag            string
+	Language       string
 	Year           *int
 	YearFrom       *int
 	YearTo         *int
@@ -489,6 +516,7 @@ type Bootstrap struct {
 	Groups     []Group     `json:"groups"`
 	Artists    []Artist    `json:"artists"`
 	Tags       []string    `json:"tags"`
+	Languages  []string    `json:"languages"`
 }
 
 // Store is the persistence contract used by HTTP handlers and tests.

@@ -10,7 +10,7 @@ import (
 
 // CurrentBackupVersion is incremented whenever the JSON backup shape changes.
 // Older versions are upgraded step-by-step in ParseAndMigrateBackup.
-const CurrentBackupVersion = 2
+const CurrentBackupVersion = 3
 
 const maxBackupMedia = 50_000
 
@@ -95,6 +95,8 @@ func ParseAndMigrateBackup(raw []byte) (BackupPayload, int, error) {
 			envelope, err = migrateV0ToV1(envelope)
 		case 1:
 			envelope, err = migrateV1ToV2(envelope)
+		case 2:
+			envelope, err = migrateV2ToV3(envelope)
 		default:
 			return BackupPayload{}, srcVersion, fmt.Errorf("no migration path from version %d", v)
 		}
@@ -138,6 +140,9 @@ func ParseAndMigrateBackup(raw []byte) (BackupPayload, int, error) {
 		}
 	}
 	for i := range payload.Media {
+		if payload.Media[i].Language == "" {
+			payload.Media[i].Language = DefaultLanguage
+		}
 		if payload.Media[i].Groups == nil {
 			payload.Media[i].Groups = []NamedRef{}
 		}
@@ -172,5 +177,11 @@ func migrateV0ToV1(env map[string]json.RawMessage) (map[string]json.RawMessage, 
 // migrateV1ToV2 upgrades v1 backups (before artist photoUrl and same-name artists) to v2.
 func migrateV1ToV2(env map[string]json.RawMessage) (map[string]json.RawMessage, error) {
 	env["schemaVersion"] = json.RawMessage(`2`)
+	return env, nil
+}
+
+// migrateV2ToV3 upgrades v2 backups (before media language) to v3.
+func migrateV2ToV3(env map[string]json.RawMessage) (map[string]json.RawMessage, error) {
+	env["schemaVersion"] = json.RawMessage(`3`)
 	return env, nil
 }

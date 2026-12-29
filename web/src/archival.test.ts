@@ -1,9 +1,21 @@
 import { describe, expect, test } from 'vitest'
 
-import { activeMembersForGroups, detectDateFromTitle, membershipActiveFor, parseFlexibleDate, suggestPath } from './archival'
+import { activeMembersForGroups, detectDateFromTitle, membershipActiveFor, normalizeLanguage, parseFlexibleDate, suggestPath } from './archival'
 import type { Drive, Group, MediaType } from './api'
 
 describe('archival helpers', () => {
+  test('normalizeLanguage defaults blank to int and enforces 3-letter codes', () => {
+    expect(normalizeLanguage('')).toBe('int')
+    expect(normalizeLanguage('   ')).toBe('int')
+    expect(normalizeLanguage('ENG')).toBe('eng')
+    expect(normalizeLanguage(' kor ')).toBe('kor')
+    expect(normalizeLanguage('int')).toBe('int')
+    expect(normalizeLanguage('en')).toBeNull()
+    expect(normalizeLanguage('english')).toBeNull()
+    expect(normalizeLanguage('123')).toBeNull()
+    expect(normalizeLanguage('en-')).toBeNull()
+  })
+
   test('parseFlexibleDate supports YYYY, YYMMDD, and YYYY-MM-DD', () => {
     expect(parseFlexibleDate('')).toBe('')
     expect(parseFlexibleDate('2021')).toBe('2021')
@@ -80,7 +92,7 @@ describe('archival helpers', () => {
     }
     const movies: MediaType = {
       id: 2, slug: 'movies', label: 'Movies',
-      pathTemplate: '{drive}/{media_type}/{year}/', sortOrder: 20, createdAt: '',
+      pathTemplate: '{drive}/{media_type}/{language}/{year}/', sortOrder: 20, createdAt: '',
     }
     const drive: Drive = { id: 1, name: 'Archive-01', rootPath: '', notes: '', createdAt: '' }
     const g1: Group = { id: 1, name: 'TWICE', pathName: '', aliases: '', debutDate: '', disbandDate: '', notes: '', memberships: [], createdAt: '' }
@@ -93,6 +105,8 @@ describe('archival helpers', () => {
     expect(suggestPath({ mediaType: perf, drive, groups: [g1, g2], primaryGroupId: null, artists: [], year: 2023 }))
       .toBe('Archive-01/performance/various/2023/')
     expect(suggestPath({ mediaType: movies, groups: [], primaryGroupId: null, artists: [], year: 2021 }))
-      .toBe('movies/2021/')
+      .toBe('movies/int/2021/')
+    expect(suggestPath({ mediaType: movies, drive, groups: [], primaryGroupId: null, artists: [], year: 2024, language: 'KOR' }))
+      .toBe('Archive-01/movies/kor/2024/')
   })
 })

@@ -216,11 +216,15 @@ func CleanPath(p string) string {
 }
 
 // SuggestPath expands a media type's path template using available metadata.
-// Supported tokens: {drive}, {media_type}, {group}, {group_or_artist}, {artist}, {year}.
-func SuggestPath(tmpl, driveSeg, mediaTypeSlug, groupSeg, artistSeg string, year *int) string {
+// Supported tokens: {drive}, {media_type}, {language}, {group}, {group_or_artist}, {artist}, {year}.
+func SuggestPath(tmpl, driveSeg, mediaTypeSlug, language, groupSeg, artistSeg string, year *int) string {
 	groupOrArtist := groupSeg
 	if groupOrArtist == "" {
 		groupOrArtist = artistSeg
+	}
+	langSeg := strings.TrimSpace(strings.ToLower(language))
+	if langSeg == "" {
+		langSeg = DefaultLanguage
 	}
 	yearStr := ""
 	if year != nil && *year > 0 {
@@ -232,6 +236,7 @@ func SuggestPath(tmpl, driveSeg, mediaTypeSlug, groupSeg, artistSeg string, year
 	r := strings.NewReplacer(
 		"{drive}", cleanDrive,
 		"{media_type}", strings.TrimSpace(mediaTypeSlug),
+		"{language}", langSeg,
 		"{group}", strings.TrimSpace(groupSeg),
 		"{group_or_artist}", strings.TrimSpace(groupOrArtist),
 		"{artist}", strings.TrimSpace(artistSeg),

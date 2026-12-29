@@ -10,10 +10,11 @@ describe('api client', () => {
     expect(buildMediaQuery({
       q: 'twice',
       driveId: '2',
+      language: 'KOR',
       duplicatesOnly: true,
       sortBy: 'date',
       order: 'desc',
-    })).toBe('/api/media?q=twice&driveId=2&duplicatesOnly=true&sortBy=date&order=desc')
+    })).toBe('/api/media?q=twice&driveId=2&language=kor&duplicatesOnly=true&sortBy=date&order=desc')
   })
 
   test('maps 401 to UnauthorizedError and 409 to ConflictError', async () => {

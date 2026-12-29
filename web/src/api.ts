@@ -89,6 +89,7 @@ export type Media = {
   mediaDate: string
   year: number | null
   endYear: number | null
+  language: string
   path: string
   suggestedPath: string
   pathDiffers: boolean
@@ -120,6 +121,7 @@ export type MediaInput = {
   mediaDate: string
   year: number | null
   endYear: number | null
+  language: string
   path: string
   groupIds: number[]
   artistIds: number[]
@@ -133,6 +135,7 @@ export type Bootstrap = {
   groups: Group[]
   artists: Artist[]
   tags: string[]
+  languages: string[]
 }
 
 export type SortBy = '' | 'title' | 'date' | 'path'
@@ -145,6 +148,7 @@ export type MediaFilter = {
   groupId?: string
   artistId?: string
   tag?: string
+  language?: string
   year?: string
   duplicatesOnly?: boolean
   pathDiffers?: boolean
@@ -261,6 +265,7 @@ export function buildMediaQuery(f: MediaFilter): string {
   if (f.groupId) sp.set('groupId', f.groupId)
   if (f.artistId) sp.set('artistId', f.artistId)
   if (f.tag) sp.set('tag', f.tag)
+  if (f.language?.trim()) sp.set('language', f.language.trim().toLowerCase())
   if (f.year?.trim()) sp.set('year', f.year.trim())
   if (f.duplicatesOnly) sp.set('duplicatesOnly', 'true')
   if (f.pathDiffers) sp.set('pathDiffers', 'true')

@@ -197,7 +197,7 @@ textarea.input { height: auto; padding: 8px 11px; resize: vertical; }
 .combo-item.create { color: var(--accent); font-weight: 600; }
 
 /* catalog filters & table */
-.filter-grid { display: grid; grid-template-columns: minmax(220px, 2fr) repeat(4, minmax(130px, 1fr)) minmax(90px, 0.7fr); gap: 8px; }
+.filter-grid { display: grid; grid-template-columns: minmax(200px, 2fr) repeat(4, minmax(120px, 1fr)) minmax(105px, 0.85fr) minmax(85px, 0.7fr); gap: 8px; }
 .table-card { padding: 0; overflow: hidden; }
 .table { width: 100%; border-collapse: collapse; }
 .table th { text-align: left; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); padding: 11px 14px; background: var(--surface-2); border-bottom: 1px solid var(--border); }

@@ -1,5 +1,14 @@
 import type { Drive, Group, MediaType, NamedRef } from './api'
 
+export const DEFAULT_LANGUAGE = 'int'
+
+/** Normalize an optional 3-letter language code (empty defaults to "int"), or null if invalid. */
+export function normalizeLanguage(raw: string): string | null {
+  const s = raw.trim().toLowerCase()
+  if (s === '') return DEFAULT_LANGUAGE
+  return /^[a-z]{3}$/.test(s) ? s : null
+}
+
 /** Parse YYYY, YYMMDD, or YYYY-MM-DD into canonical "" | "YYYY" | "YYYY-MM-DD", or null if invalid. */
 export function parseFlexibleDate(raw: string): string | null {
   const s = raw.trim()
@@ -141,8 +150,9 @@ export function suggestPath(args: {
   primaryGroupId: number | null
   artists: NamedRef[]
   year: number | null
+  language?: string
 }): string {
-  const { mediaType, drive, groups, primaryGroupId, artists, year } = args
+  const { mediaType, drive, groups, primaryGroupId, artists, year, language } = args
   if (!mediaType) return ''
   const driveSeg = drive ? (drive.rootPath.trim() || drive.name).replaceAll('\\', '/') : ''
   let groupSeg = ''
@@ -156,12 +166,14 @@ export function suggestPath(args: {
   }
   const artistSeg = artists[0]?.name ?? ''
   const groupOrArtist = groupSeg || artistSeg
+  const langSeg = language?.trim().toLowerCase() || DEFAULT_LANGUAGE
   const yearStr = year !== null && year > 0 ? String(year) : ''
   const tmpl = mediaType.pathTemplate.trim()
   const wantLeading = tmpl.startsWith('/') || (tmpl.startsWith('{drive}') && driveSeg.startsWith('/'))
   const replaced = tmpl
     .replaceAll('{drive}', driveSeg)
     .replaceAll('{media_type}', mediaType.slug)
+    .replaceAll('{language}', langSeg)
     .replaceAll('{group}', groupSeg)
     .replaceAll('{group_or_artist}', groupOrArtist)
     .replaceAll('{artist}', artistSeg)

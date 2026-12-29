@@ -285,6 +285,7 @@ function MediaTypesSection({ mediaTypes, sampleDrive, onRefresh }: { mediaTypes:
     primaryGroupId: 1,
     artists: [{ id: 1, name: 'Nayeon' }],
     year: 2024,
+    language: 'kor',
   })
 
   async function submit(e: FormEvent) {
@@ -309,7 +310,7 @@ function MediaTypesSection({ mediaTypes, sampleDrive, onRefresh }: { mediaTypes:
     <div className="card stack-sm">
       <h2>Media Types &amp; Path Templates</h2>
       <p className="muted">
-        Supported template tokens: <code>{'{drive}'}</code>, <code>{'{media_type}'}</code>, <code>{'{group}'}</code>, <code>{'{group_or_artist}'}</code>, <code>{'{artist}'}</code>, <code>{'{year}'}</code>.
+        Supported template tokens: <code>{'{drive}'}</code>, <code>{'{media_type}'}</code>, <code>{'{language}'}</code>, <code>{'{group}'}</code>, <code>{'{group_or_artist}'}</code>, <code>{'{artist}'}</code>, <code>{'{year}'}</code>.
       </p>
       {error && <ErrorNote error={error} />}
       <form className="stack-sm" onSubmit={(e) => void submit(e)}>

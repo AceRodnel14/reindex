@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"gitlab.com/acerodnel/reindex/internal/store"
@@ -404,6 +405,14 @@ func (s *Server) handleListMedia(w http.ResponseWriter, r *http.Request, st stor
 		return
 	}
 	f.Tag = q.Get("tag")
+	if rawLang := strings.TrimSpace(q.Get("language")); rawLang != "" {
+		lang, err := store.NormalizeLanguage(rawLang)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid language")
+			return
+		}
+		f.Language = lang
+	}
 	if f.Year, ok = parseOptionalInt(q.Get("year")); !ok {
 		writeError(w, http.StatusBadRequest, "invalid year")
 		return

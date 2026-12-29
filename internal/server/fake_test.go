@@ -34,6 +34,7 @@ type fakeMedia struct {
 	mediaDate      string
 	year           *int
 	endYear        *int
+	language       string
 	path           string
 	groupIDs       []int64
 	artistIDs      []int64
@@ -49,7 +50,7 @@ func newFakeStore() *fakeStore {
 		Slug: "performance", Label: "Performance", PathTemplate: "{drive}/{media_type}/{group_or_artist}/{year}/", SortOrder: 10,
 	})
 	_, _ = f.CreateMediaType(context.Background(), store.MediaTypeInput{
-		Slug: "movies", Label: "Movies", PathTemplate: "{drive}/{media_type}/{year}/", SortOrder: 20,
+		Slug: "movies", Label: "Movies", PathTemplate: "{drive}/{media_type}/{language}/{year}/", SortOrder: 20,
 	})
 	return f
 }
@@ -100,9 +101,13 @@ func (f *fakeStore) Bootstrap(ctx context.Context) (store.Bootstrap, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	tagSet := map[string]struct{}{}
+	langSet := map[string]struct{}{}
 	for _, m := range f.media {
 		for _, t := range m.tags {
 			tagSet[t] = struct{}{}
+		}
+		if m.language != "" {
+			langSet[m.language] = struct{}{}
 		}
 	}
 	tags := make([]string, 0, len(tagSet))
@@ -110,7 +115,12 @@ func (f *fakeStore) Bootstrap(ctx context.Context) (store.Bootstrap, error) {
 		tags = append(tags, t)
 	}
 	slices.Sort(tags)
-	return store.Bootstrap{Drives: drives, MediaTypes: types, Groups: groups, Artists: artists, Tags: tags}, nil
+	languages := make([]string, 0, len(langSet))
+	for l := range langSet {
+		languages = append(languages, l)
+	}
+	slices.Sort(languages)
+	return store.Bootstrap{Drives: drives, MediaTypes: types, Groups: groups, Artists: artists, Tags: tags, Languages: languages}, nil
 }
 
 func (f *fakeStore) ListDrives(_ context.Context) ([]store.Drive, error) {
@@ -399,7 +409,7 @@ func (f *fakeStore) materialize(fm fakeMedia) store.Media {
 	if len(artists) > 0 {
 		artistSeg = artists[0].Name
 	}
-	suggested := store.SuggestPath(mt.PathTemplate, driveSeg, mt.Slug, groupSeg, artistSeg, fm.year)
+	suggested := store.SuggestPath(mt.PathTemplate, driveSeg, mt.Slug, fm.language, groupSeg, artistSeg, fm.year)
 	dupCount := 0
 	for _, other := range f.media {
 		if other.normTitle == fm.normTitle {
@@ -410,7 +420,7 @@ func (f *fakeStore) materialize(fm fakeMedia) store.Media {
 		ID: fm.id, Title: fm.title, IsFolder: fm.isFolder,
 		MediaTypeID: fm.mediaTypeID, MediaTypeSlug: mt.Slug, MediaTypeLabel: mt.Label,
 		DriveID: fm.driveID, DriveName: driveName, PrimaryGroupID: fm.primaryGroupID,
-		MediaDate: fm.mediaDate, Year: fm.year, EndYear: fm.endYear,
+		MediaDate: fm.mediaDate, Year: fm.year, EndYear: fm.endYear, Language: fm.language,
 		Path: fm.path, SuggestedPath: suggested,
 		PathDiffers:    suggested != "" && !strings.EqualFold(store.CleanPath(fm.path), suggested),
 		DuplicateCount: dupCount, Groups: groups, Artists: artists,
@@ -430,7 +440,10 @@ func (f *fakeStore) ListMedia(_ context.Context, flt store.MediaFilter) ([]store
 		if flt.PathDiffers && !m.PathDiffers {
 			continue
 		}
-		if flt.Query != "" && !strings.Contains(strings.ToLower(m.Title+" "+m.Path), strings.ToLower(flt.Query)) {
+		if flt.Language != "" && !strings.EqualFold(m.Language, flt.Language) {
+			continue
+		}
+		if flt.Query != "" && !strings.Contains(strings.ToLower(m.Title+" "+m.Path+" "+m.Language), strings.ToLower(flt.Query)) {
 			continue
 		}
 		out = append(out, m)
@@ -478,7 +491,7 @@ func (f *fakeStore) CreateMedia(_ context.Context, in store.MediaInput) (store.M
 	fm := fakeMedia{
 		id: f.alloc(), title: in.Title, normTitle: store.NormalizeTitle(in.Title), isFolder: in.IsFolder,
 		mediaTypeID: in.MediaTypeID, driveID: in.DriveID, primaryGroupID: in.PrimaryGroupID,
-		mediaDate: in.MediaDate, year: in.Year, endYear: in.EndYear, path: in.Path,
+		mediaDate: in.MediaDate, year: in.Year, endYear: in.EndYear, language: in.Language, path: in.Path,
 		groupIDs: slices.Clone(in.GroupIDs), artistIDs: slices.Clone(in.ArtistIDs),
 		tags: slices.Clone(in.Tags), notes: in.Notes, createdAt: now, updatedAt: now,
 	}
@@ -500,6 +513,7 @@ func (f *fakeStore) UpdateMedia(_ context.Context, id int64, in store.MediaInput
 			f.media[i].mediaDate = in.MediaDate
 			f.media[i].year = in.Year
 			f.media[i].endYear = in.EndYear
+			f.media[i].language = in.Language
 			f.media[i].path = in.Path
 			f.media[i].groupIDs = slices.Clone(in.GroupIDs)
 			f.media[i].artistIDs = slices.Clone(in.ArtistIDs)

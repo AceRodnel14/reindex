@@ -82,7 +82,7 @@ func (s *Server) handleExportCSV(w http.ResponseWriter, r *http.Request, st stor
 	cw := csv.NewWriter(w)
 	_ = cw.Write([]string{
 		"id", "title", "is_folder", "media_type", "drive", "date", "year", "end_year",
-		"path", "suggested_path", "groups", "artists", "tags", "notes",
+		"language", "path", "suggested_path", "groups", "artists", "tags", "notes",
 	})
 	for _, m := range media {
 		yearStr := ""
@@ -110,6 +110,7 @@ func (s *Server) handleExportCSV(w http.ResponseWriter, r *http.Request, st stor
 			m.MediaDate,
 			yearStr,
 			endYearStr,
+			csvSafe(m.Language),
 			csvSafe(m.Path),
 			csvSafe(m.SuggestedPath),
 			csvSafe(strings.Join(groups, "; ")),

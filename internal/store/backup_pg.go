@@ -405,6 +405,7 @@ func (s *PGStore) ImportBackup(ctx context.Context, payload BackupPayload, sourc
 			MediaDate:      m.MediaDate,
 			Year:           m.Year,
 			EndYear:        m.EndYear,
+			Language:       m.Language,
 			Path:           m.Path,
 			GroupIDs:       groupIDs,
 			ArtistIDs:      artistIDs,
@@ -420,12 +421,12 @@ func (s *PGStore) ImportBackup(ctx context.Context, payload BackupPayload, sourc
 		err = tx.QueryRow(ctx,
 			`INSERT INTO media (
 				title, normalized_title, is_folder, media_type_id, drive_id, primary_group_id,
-				media_date, year, end_year, path, tags, notes
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+				media_date, year, end_year, language, path, tags, notes
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 			ON CONFLICT (COALESCE(drive_id, 0), lower(path), lower(title)) DO NOTHING
 			RETURNING id`,
 			in.Title, NormalizeTitle(in.Title), in.IsFolder, in.MediaTypeID, in.DriveID, in.PrimaryGroupID,
-			in.MediaDate, in.Year, in.EndYear, in.Path, in.Tags, in.Notes,
+			in.MediaDate, in.Year, in.EndYear, in.Language, in.Path, in.Tags, in.Notes,
 		).Scan(&mediaID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			res.Media.Skipped++

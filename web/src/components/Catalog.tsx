@@ -38,6 +38,7 @@ export function Catalog({ bootstrap, initialArtistId = '', onRefreshBootstrap, o
   const [groupId, setGroupId] = useState('')
   const [artistId, setArtistId] = useState(initialArtistId)
   const [tag, setTag] = useState('')
+  const [language, setLanguage] = useState('')
   const [year, setYear] = useState('')
   const [duplicatesOnly, setDuplicatesOnly] = useState(false)
   const [pathDiffers, setPathDiffers] = useState(false)
@@ -76,6 +77,7 @@ export function Catalog({ bootstrap, initialArtistId = '', onRefreshBootstrap, o
       groupId: groupId || undefined,
       artistId: artistId || undefined,
       tag: tag || undefined,
+      language: language || undefined,
       year: year.trim().length === 4 ? year.trim() : undefined,
       duplicatesOnly,
       pathDiffers,
@@ -91,7 +93,7 @@ export function Catalog({ bootstrap, initialArtistId = '', onRefreshBootstrap, o
       },
     )
     return () => { live = false }
-  }, [q, driveId, mediaTypeId, groupId, artistId, tag, year, duplicatesOnly, pathDiffers, sortBy, order, token, onUnauthorized])
+  }, [q, driveId, mediaTypeId, groupId, artistId, tag, language, year, duplicatesOnly, pathDiffers, sortBy, order, token, onUnauthorized])
 
   function toggleSort(col: SortBy) {
     if (sortBy === col) setOrder((o) => (o === 'asc' ? 'desc' : 'asc'))
@@ -111,13 +113,14 @@ export function Catalog({ bootstrap, initialArtistId = '', onRefreshBootstrap, o
     setGroupId('')
     setArtistId('')
     setTag('')
+    setLanguage('')
     setYear('')
     setDuplicatesOnly(false)
     setPathDiffers(false)
   }
 
   const hasFilters = Boolean(
-    q || driveId || mediaTypeId || groupId || artistId || tag || year || duplicatesOnly || pathDiffers,
+    q || driveId || mediaTypeId || groupId || artistId || tag || language || year || duplicatesOnly || pathDiffers,
   )
 
   async function handleSave(input: MediaInput): Promise<boolean> {
@@ -211,6 +214,10 @@ export function Catalog({ bootstrap, initialArtistId = '', onRefreshBootstrap, o
               </option>
             ))}
           </select>
+          <select className="input" aria-label="Filter by language" value={language} onChange={(e) => setLanguage(e.target.value)}>
+            <option value="">All languages</option>
+            {bootstrap.languages.map((lang) => <option key={lang} value={lang}>{lang}</option>)}
+          </select>
           <input
             className="input mono"
             inputMode="numeric"
@@ -296,13 +303,21 @@ export function Catalog({ bootstrap, initialArtistId = '', onRefreshBootstrap, o
                   </td>
 
                   <td data-label="Type / Date">
-                    <div>
+                    <div className="chips">
                       <button
                         type="button"
                         className="badge clickable"
                         onClick={() => setMediaTypeId(String(m.mediaTypeId))}
                       >
                         {m.mediaTypeLabel}
+                      </button>
+                      <button
+                        type="button"
+                        className={language === m.language ? 'badge mono-path clickable' : 'badge muted-pill mono-path clickable'}
+                        title="Filter by language"
+                        onClick={() => setLanguage((cur) => (cur === m.language ? '' : m.language))}
+                      >
+                        {m.language}
                       </button>
                     </div>
                     <div className="sub-line mono-path">

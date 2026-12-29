@@ -97,14 +97,15 @@ func TestMembershipActiveFor(t *testing.T) {
 
 func TestSuggestPath(t *testing.T) {
 	cases := []struct {
-		name   string
-		tmpl   string
-		drive  string
-		mtype  string
-		group  string
-		artist string
-		year   *int
-		want   string
+		name     string
+		tmpl     string
+		drive    string
+		mtype    string
+		language string
+		group    string
+		artist   string
+		year     *int
+		want     string
 	}{
 		{
 			name:  "group media with drive and year",
@@ -119,16 +120,22 @@ func TestSuggestPath(t *testing.T) {
 			want: "Archive-01/guesting/IU/2022/",
 		},
 		{
-			name:  "movies without drive",
-			tmpl:  "{drive}/{media_type}/{year}/",
-			drive: "", mtype: "movies", group: "", artist: "", year: intPtr(2021),
-			want: "movies/2021/",
+			name:  "movies with explicit language and no drive",
+			tmpl:  "{drive}/{media_type}/{language}/{year}/",
+			drive: "", mtype: "movies", language: "eng", group: "", artist: "", year: intPtr(2021),
+			want: "movies/eng/2021/",
 		},
 		{
-			name:  "unix root drive preserved",
-			tmpl:  "{drive}/{media_type}/{year}/",
-			drive: "/mnt/archive1", mtype: "series", year: intPtr(2020),
-			want: "/mnt/archive1/series/2020/",
+			name:  "series defaults blank language to int",
+			tmpl:  "{drive}/{media_type}/{language}/{year}/",
+			drive: "Archive-01", mtype: "series", language: "", year: intPtr(2024),
+			want: "Archive-01/series/int/2024/",
+		},
+		{
+			name:  "unix root drive preserved with kor language",
+			tmpl:  "{drive}/{media_type}/{language}/{year}/",
+			drive: "/mnt/archive1", mtype: "series", language: "KOR", year: intPtr(2020),
+			want: "/mnt/archive1/series/kor/2020/",
 		},
 		{
 			name:  "uncategorized without year",
@@ -138,7 +145,7 @@ func TestSuggestPath(t *testing.T) {
 		},
 	}
 	for _, tc := range cases {
-		if got := SuggestPath(tc.tmpl, tc.drive, tc.mtype, tc.group, tc.artist, tc.year); got != tc.want {
+		if got := SuggestPath(tc.tmpl, tc.drive, tc.mtype, tc.language, tc.group, tc.artist, tc.year); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
 	}
@@ -177,5 +184,60 @@ func TestValidatePhotoURL(t *testing.T) {
 				t.Fatalf("ValidatePhotoURL(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestNormalizeLanguage(t *testing.T) {
+	cases := []struct {
+		name    string
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{"empty defaults to int", "", "int", false},
+		{"whitespace defaults to int", "   ", "int", false},
+		{"lowercase eng", "eng", "eng", false},
+		{"uppercase KOR normalized", "  KOR ", "kor", false},
+		{"explicit int", "int", "int", false},
+		{"reject two letters", "en", "", true},
+		{"reject four letters", "engl", "", true},
+		{"reject digits", "123", "", true},
+		{"reject mixed digits", "en1", "", true},
+		{"reject hyphen", "en-", "", true},
+		{"reject non-ascii", "한국어", "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := NormalizeLanguage(tc.in)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("NormalizeLanguage(%q) err=%v wantErr=%v", tc.in, err, tc.wantErr)
+			}
+			if got != tc.want {
+				t.Fatalf("NormalizeLanguage(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMediaInputValidateLanguage(t *testing.T) {
+	in := MediaInput{Title: "Clip.mp4", MediaTypeID: 1}
+	if err := in.Validate(); err != nil {
+		t.Fatalf("blank language should succeed, got %v", err)
+	}
+	if in.Language != "int" {
+		t.Fatalf("blank language = %q, want int", in.Language)
+	}
+
+	in2 := MediaInput{Title: "Clip.mp4", MediaTypeID: 1, Language: "KOR"}
+	if err := in2.Validate(); err != nil {
+		t.Fatalf("KOR language should succeed, got %v", err)
+	}
+	if in2.Language != "kor" {
+		t.Fatalf("KOR language = %q, want kor", in2.Language)
+	}
+
+	in3 := MediaInput{Title: "Clip.mp4", MediaTypeID: 1, Language: "korean"}
+	if err := in3.Validate(); err == nil {
+		t.Fatal("expected error for invalid language 'korean'")
 	}
 }

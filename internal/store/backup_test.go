@@ -31,13 +31,27 @@ func TestParseAndMigrateBackup(t *testing.T) {
 		}
 	})
 
-	t.Run("accepts current v2 backup with artist photoUrl and duplicate names", func(t *testing.T) {
-		raw := []byte(`{"app":"reindex","schemaVersion":2,"artists":[{"id":1,"name":"An Yujin","aliases":"YUJIN","photoUrl":"https://example.com/a.jpg"},{"id":2,"name":"An Yujin","aliases":"YUJIN","photoUrl":"https://example.com/b.webp"}]}`)
+	t.Run("migrates v2 backup to v3 and defaults missing media language to int", func(t *testing.T) {
+		raw := []byte(`{"app":"reindex","schemaVersion":2,"artists":[{"id":1,"name":"An Yujin","aliases":"YUJIN","photoUrl":"https://example.com/a.jpg"},{"id":2,"name":"An Yujin","aliases":"YUJIN","photoUrl":"https://example.com/b.webp"}],"media":[{"title":"Legacy Clip.mp4"}]}`)
 		p, srcVer, err := ParseAndMigrateBackup(raw)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if srcVer != 2 || len(p.Artists) != 2 || p.Artists[0].PhotoURL != "https://example.com/a.jpg" || p.Artists[1].PhotoURL != "https://example.com/b.webp" {
+		if srcVer != 2 || p.SchemaVersion != CurrentBackupVersion || len(p.Artists) != 2 || p.Artists[0].PhotoURL != "https://example.com/a.jpg" || p.Artists[1].PhotoURL != "https://example.com/b.webp" {
+			t.Fatalf("unexpected payload: %+v", p)
+		}
+		if len(p.Media) != 1 || p.Media[0].Language != DefaultLanguage {
+			t.Fatalf("expected migrated media language %q, got %+v", DefaultLanguage, p.Media)
+		}
+	})
+
+	t.Run("accepts current v3 backup with explicit media language", func(t *testing.T) {
+		raw := []byte(`{"app":"reindex","schemaVersion":3,"media":[{"title":"Show.mp4","language":"kor"}]}`)
+		p, srcVer, err := ParseAndMigrateBackup(raw)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if srcVer != 3 || p.SchemaVersion != CurrentBackupVersion || len(p.Media) != 1 || p.Media[0].Language != "kor" {
 			t.Fatalf("unexpected payload: %+v", p)
 		}
 	})

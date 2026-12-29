@@ -465,3 +465,95 @@ func TestGroupDebutAndDisbandDates(t *testing.T) {
 		t.Fatalf("got debut=%q disband=%q, want 2018-10-29 / 2021-04-29", g.DebutDate, g.DisbandDate)
 	}
 }
+
+func TestMediaLanguage(t *testing.T) {
+	cfg, _ := LoadConfig(func(string) string { return "" })
+	srv, err := New(cfg, newFakeStore(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Omitted language defaults to "int" and populates {language} in movie/series/variety templates.
+	r1 := doJSON(t, srv, http.MethodPost, "/api/media", map[string]any{
+		"title":       "NoLang.mp4",
+		"mediaTypeId": 2,
+		"year":        2024,
+	})
+	if r1.Code != http.StatusCreated {
+		t.Fatalf("create default language media: %d %s", r1.Code, r1.Body.String())
+	}
+	var m1 store.Media
+	_ = json.NewDecoder(r1.Body).Decode(&m1)
+	if m1.Language != "int" || m1.SuggestedPath != "movies/int/2024/" {
+		t.Fatalf("default language = %q suggestedPath = %q, want int / movies/int/2024/", m1.Language, m1.SuggestedPath)
+	}
+
+	// Uppercase 3-letter code normalizes to lowercase and appears in suggestedPath.
+	r2 := doJSON(t, srv, http.MethodPost, "/api/media", map[string]any{
+		"title":       "KoreanShow.mp4",
+		"mediaTypeId": 2,
+		"year":        2024,
+		"language":    "KOR",
+	})
+	if r2.Code != http.StatusCreated {
+		t.Fatalf("create kor media: %d %s", r2.Code, r2.Body.String())
+	}
+	var m2 store.Media
+	_ = json.NewDecoder(r2.Body).Decode(&m2)
+	if m2.Language != "kor" || m2.SuggestedPath != "movies/kor/2024/" {
+		t.Fatalf("kor language = %q suggestedPath = %q, want kor / movies/kor/2024/", m2.Language, m2.SuggestedPath)
+	}
+
+	// Invalid language codes are rejected with 400.
+	for _, badLang := range []string{"en", "english", "123"} {
+		bad := doJSON(t, srv, http.MethodPost, "/api/media", map[string]any{
+			"title":       "Bad_" + badLang + ".mp4",
+			"mediaTypeId": 1,
+			"language":    badLang,
+		})
+		if bad.Code != http.StatusBadRequest {
+			t.Fatalf("invalid language %q: got %d, want 400", badLang, bad.Code)
+		}
+	}
+
+	// Update language to eng.
+	upd := doJSON(t, srv, http.MethodPut, "/api/media/3", map[string]any{
+		"title":       m1.Title,
+		"mediaTypeId": 1,
+		"language":    "ENG",
+	})
+	if upd.Code != http.StatusOK {
+		t.Fatalf("update language: %d %s", upd.Code, upd.Body.String())
+	}
+	var updated store.Media
+	_ = json.NewDecoder(upd.Body).Decode(&updated)
+	if updated.Language != "eng" {
+		t.Fatalf("updated language = %q, want eng", updated.Language)
+	}
+
+	// Filter by language and reject invalid language filter.
+	list := doJSON(t, srv, http.MethodGet, "/api/media?language=kor", nil)
+	if list.Code != http.StatusOK {
+		t.Fatalf("list language=kor: %d %s", list.Code, list.Body.String())
+	}
+	var filtered []store.Media
+	_ = json.NewDecoder(list.Body).Decode(&filtered)
+	if len(filtered) != 1 || filtered[0].ID != m2.ID {
+		t.Fatalf("expected only m2 for language=kor, got %+v", filtered)
+	}
+	if badFilter := doJSON(t, srv, http.MethodGet, "/api/media?language=xx", nil); badFilter.Code != http.StatusBadRequest {
+		t.Fatalf("invalid language filter: got %d, want 400", badFilter.Code)
+	}
+
+	// Bootstrap lists distinct languages and CSV export includes language.
+	bootRec := doJSON(t, srv, http.MethodGet, "/api/bootstrap", nil)
+	var boot store.Bootstrap
+	_ = json.NewDecoder(bootRec.Body).Decode(&boot)
+	if len(boot.Languages) != 2 || boot.Languages[0] != "eng" || boot.Languages[1] != "kor" {
+		t.Fatalf("bootstrap languages = %v, want [eng kor]", boot.Languages)
+	}
+	csvRec := doJSON(t, srv, http.MethodGet, "/api/export.csv", nil)
+	if !strings.Contains(csvRec.Body.String(), ",language,") || !strings.Contains(csvRec.Body.String(), ",kor,") {
+		t.Fatalf("expected language column and value in CSV: %s", csvRec.Body.String())
+	}
+}

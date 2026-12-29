@@ -13,7 +13,9 @@ import {
 import {
   activeMembersForGroups,
   cleanPath,
+  DEFAULT_LANGUAGE,
   detectDateFromTitle,
+  normalizeLanguage,
   parseFlexibleDate,
   suggestPath,
 } from '../archival'
@@ -53,6 +55,7 @@ export function MediaForm({
   const [mediaDate, setMediaDate] = useState(initial?.mediaDate ?? '')
   const [yearStr, setYearStr] = useState(initial?.year ? String(initial.year) : '')
   const [endYearStr, setEndYearStr] = useState(initial?.endYear ? String(initial.endYear) : '')
+  const [language, setLanguage] = useState(initial?.language ?? '')
   const [dateTouched, setDateTouched] = useState(Boolean(initial))
   const [dateHint, setDateHint] = useState<string | null>(null)
 
@@ -118,7 +121,8 @@ export function MediaForm({
     primaryGroupId,
     artists: selectedArtists.map((a) => ({ id: a.id, name: a.name })),
     year: parsedYear,
-  }), [selectedType, selectedDrive, selectedGroups, primaryGroupId, selectedArtists, parsedYear])
+    language,
+  }), [selectedType, selectedDrive, selectedGroups, primaryGroupId, selectedArtists, parsedYear, language])
 
   const detectedFromTitle = useMemo(() => detectDateFromTitle(title), [title])
 
@@ -287,6 +291,12 @@ export function MediaForm({
       .slice(0, 8)
   }, [bootstrap.tags, tags, tagQuery])
 
+  const languageOptions = useMemo(() => {
+    const common = [DEFAULT_LANGUAGE, 'eng', 'kor', 'jpn', 'zho', 'spa', 'tgl']
+    const set = new Set<string>([...common, ...bootstrap.languages])
+    return [...set]
+  }, [bootstrap.languages])
+
   async function submit(e: FormEvent) {
     e.preventDefault()
     setLocalError(null)
@@ -317,6 +327,12 @@ export function MediaForm({
       finalEndYear = n
     }
 
+    const finalLanguage = normalizeLanguage(language)
+    if (!finalLanguage) {
+      setLocalError('Language must be a 3-letter code (e.g. eng, kor, int).')
+      return
+    }
+
     const pendingTag = tagQuery.trim().toLowerCase()
     const finalTags = pendingTag && !tags.includes(pendingTag) ? [...tags, pendingTag] : tags
 
@@ -329,6 +345,7 @@ export function MediaForm({
       mediaDate: finalDate,
       year: finalYear,
       endYear: finalEndYear,
+      language: finalLanguage,
       path: cleanPath(displayedPath),
       groupIds,
       artistIds,
@@ -398,7 +415,7 @@ export function MediaForm({
         </div>
       )}
 
-      <div className="grid2">
+      <div className="grid3">
         <label className="field">
           <span className="field-label">Media Type</span>
           <select
@@ -429,6 +446,27 @@ export function MediaForm({
               </option>
             ))}
           </select>
+        </label>
+
+        <label className="field">
+          <span className="field-label">Language (3-letter, optional)</span>
+          <input
+            className="input mono"
+            list="media-language-options"
+            maxLength={3}
+            placeholder="int (e.g. eng, kor)"
+            value={language}
+            onChange={(e) => setLanguage(e.target.value)}
+            onBlur={() => {
+              const cleaned = language.trim().toLowerCase()
+              if (cleaned !== language) setLanguage(cleaned)
+            }}
+          />
+          <datalist id="media-language-options">
+            {languageOptions.map((code) => (
+              <option key={code} value={code} />
+            ))}
+          </datalist>
         </label>
       </div>
 

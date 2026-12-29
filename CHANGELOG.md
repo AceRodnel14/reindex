@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 - 2026-12-29
+
+- Media entries now support an optional 3-letter language code (such as `eng` or `kor`), defaulting to `int` (international) when omitted or migrated from existing entries and backups.
+- The catalog displays each entry's language badge, supports filtering and searching by language, and includes language in CSV and JSON exports.
+- Path templates now support a `{language}` token, and the default paths for Variety Show, Series, and Movies include the language segment (for example, `series/kor/2024/` or `series/int/2024/`).
+
 ## 0.3.1 - 2026-12-29
 
 - Security update: updated text-processing dependencies and the container runtime base image to resolve known denial-of-service vulnerabilities and refresh root certificates and timezone data.
