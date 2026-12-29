@@ -45,13 +45,24 @@ func TestParseAndMigrateBackup(t *testing.T) {
 		}
 	})
 
-	t.Run("accepts current v3 backup with explicit media language", func(t *testing.T) {
-		raw := []byte(`{"app":"reindex","schemaVersion":3,"media":[{"title":"Show.mp4","language":"kor"}]}`)
+	t.Run("migrates v3 backup to v4 preserving media language", func(t *testing.T) {
+		raw := []byte(`{"app":"reindex","schemaVersion":3,"drives":[{"id":1,"name":"aws"}],"media":[{"title":"Show.mp4","language":"kor"}]}`)
 		p, srcVer, err := ParseAndMigrateBackup(raw)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if srcVer != 3 || p.SchemaVersion != CurrentBackupVersion || len(p.Media) != 1 || p.Media[0].Language != "kor" {
+			t.Fatalf("unexpected payload: %+v", p)
+		}
+	})
+
+	t.Run("accepts current v4 backup with default drive flag", func(t *testing.T) {
+		raw := []byte(`{"app":"reindex","schemaVersion":4,"drives":[{"id":1,"name":"aws","isDefault":true}]}`)
+		p, srcVer, err := ParseAndMigrateBackup(raw)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if srcVer != 4 || p.SchemaVersion != CurrentBackupVersion || len(p.Drives) != 1 || !p.Drives[0].IsDefault {
 			t.Fatalf("unexpected payload: %+v", p)
 		}
 	})

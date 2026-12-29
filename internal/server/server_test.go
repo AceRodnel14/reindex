@@ -557,3 +557,64 @@ func TestMediaLanguage(t *testing.T) {
 		t.Fatalf("expected language column and value in CSV: %s", csvRec.Body.String())
 	}
 }
+
+func TestDefaultDrive(t *testing.T) {
+	cfg, _ := LoadConfig(func(string) string { return "" })
+	srv, err := New(cfg, newFakeStore(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// First drive created becomes default automatically.
+	r1 := doJSON(t, srv, http.MethodPost, "/api/drives", map[string]any{
+		"name":     "aws",
+		"rootPath": "s3://example-bucket/",
+	})
+	if r1.Code != http.StatusCreated {
+		t.Fatalf("create first drive: %d %s", r1.Code, r1.Body.String())
+	}
+	var d1 store.Drive
+	_ = json.NewDecoder(r1.Body).Decode(&d1)
+	if !d1.IsDefault {
+		t.Fatalf("first drive should default to IsDefault=true, got %+v", d1)
+	}
+
+	// Adding a second drive keeps the first as default.
+	r2 := doJSON(t, srv, http.MethodPost, "/api/drives", map[string]any{
+		"name": "nas",
+	})
+	if r2.Code != http.StatusCreated {
+		t.Fatalf("create second drive: %d %s", r2.Code, r2.Body.String())
+	}
+	var d2 store.Drive
+	_ = json.NewDecoder(r2.Body).Decode(&d2)
+	if d2.IsDefault {
+		t.Fatalf("second drive should not be default unless requested, got %+v", d2)
+	}
+
+	// Switching default to the second drive unsets the first.
+	upd := doJSON(t, srv, http.MethodPut, "/api/drives/4", map[string]any{
+		"name":      d2.Name,
+		"isDefault": true,
+	})
+	if upd.Code != http.StatusOK {
+		t.Fatalf("set second drive default: %d %s", upd.Code, upd.Body.String())
+	}
+	listRec := doJSON(t, srv, http.MethodGet, "/api/drives", nil)
+	var drives []store.Drive
+	_ = json.NewDecoder(listRec.Body).Decode(&drives)
+	if len(drives) != 2 || drives[0].IsDefault || !drives[1].IsDefault {
+		t.Fatalf("expected only second drive default, got %+v", drives)
+	}
+
+	// Deleting the default drive promotes the remaining single drive.
+	if del := doJSON(t, srv, http.MethodDelete, "/api/drives/4", nil); del.Code != http.StatusNoContent {
+		t.Fatalf("delete second drive: %d", del.Code)
+	}
+	listRec2 := doJSON(t, srv, http.MethodGet, "/api/drives", nil)
+	drives = nil
+	_ = json.NewDecoder(listRec2.Body).Decode(&drives)
+	if len(drives) != 1 || !drives[0].IsDefault {
+		t.Fatalf("expected sole remaining drive to be default, got %+v", drives)
+	}
+}

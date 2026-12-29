@@ -20,9 +20,16 @@ CREATE TABLE IF NOT EXISTS drives (
     name       TEXT NOT NULL,
     root_path  TEXT NOT NULL DEFAULT '',
     notes      TEXT NOT NULL DEFAULT '',
+    is_default BOOLEAN NOT NULL DEFAULT false,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE drives ADD COLUMN IF NOT EXISTS is_default BOOLEAN NOT NULL DEFAULT false;
 CREATE UNIQUE INDEX IF NOT EXISTS drives_name_idx ON drives (lower(name));
+CREATE UNIQUE INDEX IF NOT EXISTS drives_single_default_idx ON drives (is_default) WHERE is_default;
+UPDATE drives
+SET is_default = true
+WHERE NOT EXISTS (SELECT 1 FROM drives WHERE is_default)
+  AND (SELECT count(*) FROM drives) = 1;
 
 CREATE TABLE IF NOT EXISTS media_types (
     id            BIGSERIAL PRIMARY KEY,
@@ -294,7 +301,7 @@ func (s *PGStore) listAllTags(ctx context.Context) ([]string, error) {
 // ListDrives returns all configured drives ordered by name.
 func (s *PGStore) ListDrives(ctx context.Context) ([]Drive, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, name, root_path, notes, created_at FROM drives ORDER BY lower(name), id`)
+		`SELECT id, name, root_path, notes, is_default, created_at FROM drives ORDER BY lower(name), id`)
 	if err != nil {
 		return nil, err
 	}
@@ -302,7 +309,7 @@ func (s *PGStore) ListDrives(ctx context.Context) ([]Drive, error) {
 	out := []Drive{}
 	for rows.Next() {
 		var d Drive
-		if err := rows.Scan(&d.ID, &d.Name, &d.RootPath, &d.Notes, &d.CreatedAt); err != nil {
+		if err := rows.Scan(&d.ID, &d.Name, &d.RootPath, &d.Notes, &d.IsDefault, &d.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, d)
@@ -310,44 +317,105 @@ func (s *PGStore) ListDrives(ctx context.Context) ([]Drive, error) {
 	return out, rows.Err()
 }
 
-// CreateDrive inserts a drive.
+// CreateDrive inserts a drive. The first drive created is automatically marked
+// as the default; setting IsDefault clears any previous default atomically.
 func (s *PGStore) CreateDrive(ctx context.Context, in DriveInput) (Drive, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Drive{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	isDefault := in.IsDefault
+	if !isDefault {
+		var count int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM drives`).Scan(&count); err != nil {
+			return Drive{}, err
+		}
+		if count == 0 {
+			isDefault = true
+		}
+	}
+	if isDefault {
+		if _, err := tx.Exec(ctx, `UPDATE drives SET is_default = false WHERE is_default`); err != nil {
+			return Drive{}, err
+		}
+	}
+
 	var d Drive
-	err := s.pool.QueryRow(ctx,
-		`INSERT INTO drives (name, root_path, notes) VALUES ($1, $2, $3)
-		 RETURNING id, name, root_path, notes, created_at`,
-		in.Name, in.RootPath, in.Notes,
-	).Scan(&d.ID, &d.Name, &d.RootPath, &d.Notes, &d.CreatedAt)
+	err = tx.QueryRow(ctx,
+		`INSERT INTO drives (name, root_path, notes, is_default) VALUES ($1, $2, $3, $4)
+		 RETURNING id, name, root_path, notes, is_default, created_at`,
+		in.Name, in.RootPath, in.Notes, isDefault,
+	).Scan(&d.ID, &d.Name, &d.RootPath, &d.Notes, &d.IsDefault, &d.CreatedAt)
 	if isUnique(err) {
 		return Drive{}, ErrExists
 	}
-	return d, err
+	if err != nil {
+		return Drive{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Drive{}, err
+	}
+	return d, nil
 }
 
-// UpdateDrive updates a drive by ID.
+// UpdateDrive updates a drive by ID, maintaining at most one default drive.
 func (s *PGStore) UpdateDrive(ctx context.Context, id int64, in DriveInput) (Drive, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Drive{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if in.IsDefault {
+		if _, err := tx.Exec(ctx, `UPDATE drives SET is_default = false WHERE is_default AND id <> $1`, id); err != nil {
+			return Drive{}, err
+		}
+	}
+
 	var d Drive
-	err := s.pool.QueryRow(ctx,
-		`UPDATE drives SET name = $2, root_path = $3, notes = $4 WHERE id = $1
-		 RETURNING id, name, root_path, notes, created_at`,
-		id, in.Name, in.RootPath, in.Notes,
-	).Scan(&d.ID, &d.Name, &d.RootPath, &d.Notes, &d.CreatedAt)
+	err = tx.QueryRow(ctx,
+		`UPDATE drives SET name = $2, root_path = $3, notes = $4, is_default = $5 WHERE id = $1
+		 RETURNING id, name, root_path, notes, is_default, created_at`,
+		id, in.Name, in.RootPath, in.Notes, in.IsDefault,
+	).Scan(&d.ID, &d.Name, &d.RootPath, &d.Notes, &d.IsDefault, &d.CreatedAt)
 	if isUnique(err) {
 		return Drive{}, ErrExists
 	}
-	return d, notFound(err)
+	if err != nil {
+		return Drive{}, notFound(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Drive{}, err
+	}
+	return d, nil
 }
 
 // DeleteDrive removes a drive (media referencing it have drive_id set to NULL).
+// If exactly one drive remains without a default, it is promoted to default.
 func (s *PGStore) DeleteDrive(ctx context.Context, id int64) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM drives WHERE id = $1`, id)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	tag, err := tx.Exec(ctx, `DELETE FROM drives WHERE id = $1`, id)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if _, err := tx.Exec(ctx,
+		`UPDATE drives SET is_default = true
+		 WHERE NOT EXISTS (SELECT 1 FROM drives WHERE is_default)
+		   AND (SELECT count(*) FROM drives) = 1`,
+	); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // --- Media Types ---

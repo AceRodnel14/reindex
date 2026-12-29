@@ -58,6 +58,7 @@ func TestDetectDateFromTitle(t *testing.T) {
 		{"230514 TWICE Ready To Be.mp4", "2023-05-14", 2023, true},
 		{"[210801] Running Man E565.mkv", "2021-08-01", 2021, true},
 		{"Show_980315_cut.ts", "1998-03-15", 1998, true},
+		{"Classic_880514_ep1.mp4", "1988-05-14", 1988, true},
 		{"Movie 1080p BluRay.mkv", "", 0, false},
 		{"ID 231399 invalid date.mp4", "", 0, false},
 		{"Code 1234567 seven digits.mp4", "", 0, false},
@@ -136,6 +137,12 @@ func TestSuggestPath(t *testing.T) {
 			tmpl:  "{drive}/{media_type}/{language}/{year}/",
 			drive: "/mnt/archive1", mtype: "series", language: "KOR", year: intPtr(2020),
 			want: "/mnt/archive1/series/kor/2020/",
+		},
+		{
+			name:  "s3 scheme drive prefix preserved",
+			tmpl:  "{drive}/{media_type}/{language}/{year}/",
+			drive: "s3://example-bucket/", mtype: "series", language: "kor", year: intPtr(2024),
+			want: "s3://example-bucket/series/kor/2024/",
 		},
 		{
 			name:  "uncategorized without year",

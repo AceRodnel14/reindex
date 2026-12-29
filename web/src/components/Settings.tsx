@@ -25,10 +25,11 @@ type Props = {
 }
 
 export function Settings({ bootstrap, onRefresh }: Props) {
+  const sampleDrive = bootstrap.drives.find((d) => d.isDefault) ?? bootstrap.drives[0]
   return (
     <section className="stack">
       <DrivesSection drives={bootstrap.drives} onRefresh={onRefresh} />
-      <MediaTypesSection mediaTypes={bootstrap.mediaTypes} sampleDrive={bootstrap.drives[0]} onRefresh={onRefresh} />
+      <MediaTypesSection mediaTypes={bootstrap.mediaTypes} sampleDrive={sampleDrive} onRefresh={onRefresh} />
       <BackupRestoreSection onRefresh={onRefresh} />
     </section>
   )
@@ -184,7 +185,7 @@ function DrivesSection({ drives, onRefresh }: { drives: Drive[]; onRefresh: () =
   async function submit(e: FormEvent) {
     e.preventDefault()
     const ok = await run(async () => {
-      if (editing) await updateDrive(editing.id, { name, rootPath, notes })
+      if (editing) await updateDrive(editing.id, { name, rootPath, notes, isDefault: editing.isDefault })
       else await createDrive({ name, rootPath, notes })
       return true
     })
@@ -195,6 +196,14 @@ function DrivesSection({ drives, onRefresh }: { drives: Drive[]; onRefresh: () =
       setEditing(null)
       onRefresh()
     }
+  }
+
+  async function toggleDefault(d: Drive) {
+    const ok = await run(async () => {
+      await updateDrive(d.id, { name: d.name, rootPath: d.rootPath, notes: d.notes, isDefault: !d.isDefault })
+      return true
+    })
+    if (ok) onRefresh()
   }
 
   return (
@@ -229,6 +238,7 @@ function DrivesSection({ drives, onRefresh }: { drives: Drive[]; onRefresh: () =
         <table className="table">
           <thead>
             <tr>
+              <th>Default</th>
               <th>Drive</th>
               <th>Path Prefix</th>
               <th>Notes</th>
@@ -238,6 +248,15 @@ function DrivesSection({ drives, onRefresh }: { drives: Drive[]; onRefresh: () =
           <tbody>
             {drives.map((d) => (
               <tr key={d.id}>
+                <td data-label="Default">
+                  <input
+                    type="checkbox"
+                    checked={d.isDefault}
+                    disabled={busy}
+                    aria-label={`Set ${d.name} as default drive`}
+                    onChange={() => void toggleDefault(d)}
+                  />
+                </td>
                 <td data-label="Drive"><strong>{d.name}</strong></td>
                 <td data-label="Path Prefix" className="mono-path">{d.rootPath || d.name}</td>
                 <td data-label="Notes">{d.notes || <span className="muted">—</span>}</td>
@@ -280,7 +299,7 @@ function MediaTypesSection({ mediaTypes, sampleDrive, onRefresh }: { mediaTypes:
 
   const preview = suggestPath({
     mediaType: { id: 0, slug: slug.trim() || 'sample', label, pathTemplate, sortOrder: 100, createdAt: '' },
-    drive: sampleDrive ?? { id: 0, name: 'Drive1', rootPath: '', notes: '', createdAt: '' },
+    drive: sampleDrive ?? { id: 0, name: 'Drive1', rootPath: '', notes: '', isDefault: false, createdAt: '' },
     groups: [{ id: 1, name: 'TWICE', pathName: '', aliases: '', debutDate: '', disbandDate: '', notes: '', memberships: [], createdAt: '' }],
     primaryGroupId: 1,
     artists: [{ id: 1, name: 'Nayeon' }],

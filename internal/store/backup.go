@@ -10,7 +10,7 @@ import (
 
 // CurrentBackupVersion is incremented whenever the JSON backup shape changes.
 // Older versions are upgraded step-by-step in ParseAndMigrateBackup.
-const CurrentBackupVersion = 3
+const CurrentBackupVersion = 4
 
 const maxBackupMedia = 50_000
 
@@ -97,6 +97,8 @@ func ParseAndMigrateBackup(raw []byte) (BackupPayload, int, error) {
 			envelope, err = migrateV1ToV2(envelope)
 		case 2:
 			envelope, err = migrateV2ToV3(envelope)
+		case 3:
+			envelope, err = migrateV3ToV4(envelope)
 		default:
 			return BackupPayload{}, srcVersion, fmt.Errorf("no migration path from version %d", v)
 		}
@@ -183,5 +185,11 @@ func migrateV1ToV2(env map[string]json.RawMessage) (map[string]json.RawMessage, 
 // migrateV2ToV3 upgrades v2 backups (before media language) to v3.
 func migrateV2ToV3(env map[string]json.RawMessage) (map[string]json.RawMessage, error) {
 	env["schemaVersion"] = json.RawMessage(`3`)
+	return env, nil
+}
+
+// migrateV3ToV4 upgrades v3 backups (before default drive flag) to v4.
+func migrateV3ToV4(env map[string]json.RawMessage) (map[string]json.RawMessage, error) {
+	env["schemaVersion"] = json.RawMessage(`4`)
 	return env, nil
 }

@@ -14,10 +14,12 @@ import {
   activeMembersForGroups,
   cleanPath,
   DEFAULT_LANGUAGE,
+  defaultDriveId,
   detectDateFromTitle,
   normalizeLanguage,
   parseFlexibleDate,
   suggestPath,
+  syncMediaTypeTag,
 } from '../archival'
 import { artistOptionLabel, buildGroupsByArtist, findDuplicateArtistNames } from '../artist'
 import { ArtistPicker } from './ArtistParts'
@@ -47,11 +49,14 @@ export function MediaForm({
   onUnauthorized,
 }: Props) {
   const defaultTypeId = initial?.mediaTypeId ?? bootstrap.mediaTypes[0]?.id ?? 0
+  const initialTypeSlug = bootstrap.mediaTypes.find((t) => t.id === defaultTypeId)?.slug.toLowerCase() ?? ''
 
   const [title, setTitle] = useState(initial?.title ?? '')
   const [isFolder, setIsFolder] = useState(initial?.isFolder ?? false)
   const [mediaTypeId, setMediaTypeId] = useState<number>(defaultTypeId)
-  const [driveId, setDriveId] = useState<number | null>(initial?.driveId ?? null)
+  const [driveId, setDriveId] = useState<number | null>(
+    initial ? initial.driveId : defaultDriveId(bootstrap.drives),
+  )
   const [mediaDate, setMediaDate] = useState(initial?.mediaDate ?? '')
   const [yearStr, setYearStr] = useState(initial?.year ? String(initial.year) : '')
   const [endYearStr, setEndYearStr] = useState(initial?.endYear ? String(initial.endYear) : '')
@@ -64,7 +69,10 @@ export function MediaForm({
   const [artistIds, setArtistIds] = useState<number[]>(initial?.artists.map((a) => a.id) ?? [])
   const [memberHint, setMemberHint] = useState<string | null>(null)
 
-  const [tags, setTags] = useState<string[]>(initial?.tags ?? [])
+  const [tags, setTags] = useState<string[]>(() => {
+    if (initial) return initial.tags
+    return initialTypeSlug ? [initialTypeSlug] : []
+  })
   const [tagQuery, setTagQuery] = useState('')
   const [notes, setNotes] = useState(initial?.notes ?? '')
 
@@ -160,8 +168,19 @@ export function MediaForm({
         setYearStr(String(det.year))
         setDateHint(`Auto-detected ${det.date} from title`)
       } else {
+        setMediaDate('')
+        setYearStr('')
         setDateHint(null)
       }
+    }
+  }
+
+  function handleMediaTypeChange(nextTypeId: number) {
+    const prevSlug = bootstrap.mediaTypes.find((t) => t.id === mediaTypeId)?.slug ?? null
+    const nextSlug = bootstrap.mediaTypes.find((t) => t.id === nextTypeId)?.slug ?? ''
+    setMediaTypeId(nextTypeId)
+    if (nextSlug) {
+      setTags((prev) => syncMediaTypeTag(prev, prevSlug, nextSlug))
     }
   }
 
@@ -421,7 +440,7 @@ export function MediaForm({
           <select
             className="input"
             value={mediaTypeId}
-            onChange={(e) => setMediaTypeId(Number(e.target.value))}
+            onChange={(e) => handleMediaTypeChange(Number(e.target.value))}
             required
           >
             {bootstrap.mediaTypes.map((mt) => (

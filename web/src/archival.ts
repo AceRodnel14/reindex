@@ -50,10 +50,7 @@ export function detectDateFromTitle(title: string): { date: string; year: number
     const yy = Number(tok.slice(0, 2))
     const mm = Number(tok.slice(2, 4))
     const dd = Number(tok.slice(4, 6))
-    let year: number
-    if (yy <= 39) year = 2000 + yy
-    else if (yy >= 90) year = 1900 + yy
-    else continue
+    const year = yy >= 50 ? 1900 + yy : 2000 + yy
     if (validCalendarDate(year, mm, dd)) {
       return {
         date: `${String(year).padStart(4, '0')}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`,
@@ -62,6 +59,28 @@ export function detectDateFromTitle(title: string): { date: string; year: number
     }
   }
   return null
+}
+
+/** Pick the default drive ID: the explicit default drive, or the sole configured drive. */
+export function defaultDriveId(drives: Drive[]): number | null {
+  const explicit = drives.find((d) => d.isDefault)
+  if (explicit) return explicit.id
+  if (drives.length === 1) return drives[0].id
+  return null
+}
+
+/**
+ * Keeps the current media type's slug present in tags when switching media types,
+ * swapping out the previous media type slug while preserving all other user tags.
+ */
+export function syncMediaTypeTag(tags: string[], prevSlug: string | null, nextSlug: string): string[] {
+  const prev = prevSlug?.trim().toLowerCase() ?? ''
+  const next = nextSlug.trim().toLowerCase()
+  const filtered = prev && prev !== next ? tags.filter((t) => t !== prev) : [...tags]
+  if (next && !filtered.includes(next)) {
+    return [next, ...filtered]
+  }
+  return filtered
 }
 
 function dateBounds(canonical: string): [string, string] {
@@ -132,14 +151,23 @@ export function activeMembersForGroups(
   return out
 }
 
-/** Normalize path slashes and ensure a trailing slash when non-empty. */
+/** Normalize path slashes and ensure a trailing slash when non-empty (preserving URL schemes like s3://). */
 export function cleanPath(p: string): string {
-  const s = p.trim().replaceAll('\\', '/')
+  let s = p.trim().replaceAll('\\', '/')
   if (!s) return ''
-  const leading = s.startsWith('/')
+  let scheme = ''
+  const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)/.exec(s)
+  if (schemeMatch) {
+    scheme = schemeMatch[1]
+    s = s.slice(scheme.length)
+  }
+  const leading = !scheme && s.startsWith('/')
   const parts = s.split('/').map((x) => x.trim()).filter(Boolean)
-  if (parts.length === 0) return leading ? '/' : ''
-  const out = `${leading ? '/' : ''}${parts.join('/')}`
+  if (parts.length === 0) {
+    if (scheme) return scheme
+    return leading ? '/' : ''
+  }
+  const out = `${scheme || (leading ? '/' : '')}${parts.join('/')}`
   return out.endsWith('/') ? out : `${out}/`
 }
 

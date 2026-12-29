@@ -75,7 +75,7 @@ func (s *PGStore) ImportBackup(ctx context.Context, payload BackupPayload, sourc
 
 	// 1. Drives
 	for _, d := range payload.Drives {
-		in := DriveInput{Name: d.Name, RootPath: d.RootPath, Notes: d.Notes}
+		in := DriveInput{Name: d.Name, RootPath: d.RootPath, Notes: d.Notes, IsDefault: d.IsDefault}
 		if err := in.Validate(); err != nil {
 			res.Drives.Invalid++
 			continue
@@ -88,10 +88,15 @@ func (s *PGStore) ImportBackup(ctx context.Context, payload BackupPayload, sourc
 			res.Drives.Skipped++
 			continue
 		}
+		if in.IsDefault {
+			if _, err := tx.Exec(ctx, `UPDATE drives SET is_default = false WHERE is_default`); err != nil {
+				return ImportResult{}, err
+			}
+		}
 		var id int64
 		if err := tx.QueryRow(ctx,
-			`INSERT INTO drives (name, root_path, notes) VALUES ($1, $2, $3) RETURNING id`,
-			in.Name, in.RootPath, in.Notes,
+			`INSERT INTO drives (name, root_path, notes, is_default) VALUES ($1, $2, $3, $4) RETURNING id`,
+			in.Name, in.RootPath, in.Notes, in.IsDefault,
 		).Scan(&id); err != nil {
 			return ImportResult{}, err
 		}
@@ -100,6 +105,13 @@ func (s *PGStore) ImportBackup(ctx context.Context, payload BackupPayload, sourc
 			oldDriveID[d.ID] = id
 		}
 		res.Drives.Imported++
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE drives SET is_default = true
+		 WHERE NOT EXISTS (SELECT 1 FROM drives WHERE is_default)
+		   AND (SELECT count(*) FROM drives) = 1`,
+	); err != nil {
+		return ImportResult{}, err
 	}
 
 	// 2. Media Types

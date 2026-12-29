@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 - 2026-12-29
+
+- Storage drives now support a default drive: a single configured drive is used automatically when adding media, and a checkbox column in Settings lets you choose which drive is the default when multiple drives exist.
+- Adding media now automatically fills the Date and Year fields when the title or filename contains a `YYMMDD` date (while keeping them fully editable) and pre-fills Content Tags with the selected media type slug, updating it if you switch media types.
+- Preserved URL scheme prefixes (such as `s3://`) in normalized and suggested archive paths.
+
 ## 0.4.0 - 2026-12-29
 
 - Media entries now support an optional 3-letter language code (such as `eng` or `kor`), defaulting to `int` (international) when omitted or migrated from existing entries and backups.

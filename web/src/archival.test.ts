@@ -1,6 +1,16 @@
 import { describe, expect, test } from 'vitest'
 
-import { activeMembersForGroups, detectDateFromTitle, membershipActiveFor, normalizeLanguage, parseFlexibleDate, suggestPath } from './archival'
+import {
+  activeMembersForGroups,
+  cleanPath,
+  defaultDriveId,
+  detectDateFromTitle,
+  membershipActiveFor,
+  normalizeLanguage,
+  parseFlexibleDate,
+  suggestPath,
+  syncMediaTypeTag,
+} from './archival'
 import type { Drive, Group, MediaType } from './api'
 
 describe('archival helpers', () => {
@@ -29,7 +39,29 @@ describe('archival helpers', () => {
   test('detectDateFromTitle finds valid YYMMDD tokens', () => {
     expect(detectDateFromTitle('230514 TWICE Concert.mp4')).toEqual({ date: '2023-05-14', year: 2023 })
     expect(detectDateFromTitle('[210801] Knowing Bros.mkv')).toEqual({ date: '2021-08-01', year: 2021 })
+    expect(detectDateFromTitle('880514 Classic.mp4')).toEqual({ date: '1988-05-14', year: 1988 })
     expect(detectDateFromTitle('Movie 1080p.mkv')).toBeNull()
+  })
+
+  test('defaultDriveId prefers explicit default and falls back to sole drive', () => {
+    const mk = (id: number, name: string, isDefault: boolean): Drive => ({
+      id, name, rootPath: '', notes: '', isDefault, createdAt: '',
+    })
+    expect(defaultDriveId([])).toBeNull()
+    expect(defaultDriveId([mk(1, 'aws', false)])).toBe(1)
+    expect(defaultDriveId([mk(1, 'aws', false), mk(2, 'nas', true)])).toBe(2)
+    expect(defaultDriveId([mk(1, 'aws', false), mk(2, 'nas', false)])).toBeNull()
+  })
+
+  test('syncMediaTypeTag swaps media type slug while keeping user tags', () => {
+    expect(syncMediaTypeTag([], null, 'performance')).toEqual(['performance'])
+    expect(syncMediaTypeTag(['performance', 'eng-sub'], 'performance', 'series')).toEqual(['series', 'eng-sub'])
+    expect(syncMediaTypeTag(['eng-sub'], 'performance', 'movies')).toEqual(['movies', 'eng-sub'])
+    expect(syncMediaTypeTag(['movies', '4k'], 'series', 'movies')).toEqual(['movies', '4k'])
+  })
+
+  test('cleanPath preserves s3:// URL schemes', () => {
+    expect(cleanPath('s3://example-bucket/series/kor/2024')).toBe('s3://example-bucket/series/kor/2024/')
   })
 
   test('membershipActiveFor checks date and year overlap', () => {
@@ -94,7 +126,8 @@ describe('archival helpers', () => {
       id: 2, slug: 'movies', label: 'Movies',
       pathTemplate: '{drive}/{media_type}/{language}/{year}/', sortOrder: 20, createdAt: '',
     }
-    const drive: Drive = { id: 1, name: 'Archive-01', rootPath: '', notes: '', createdAt: '' }
+    const drive: Drive = { id: 1, name: 'Archive-01', rootPath: '', notes: '', isDefault: false, createdAt: '' }
+    const s3Drive: Drive = { id: 2, name: 'aws', rootPath: 's3://example-bucket/', notes: '', isDefault: true, createdAt: '' }
     const g1: Group = { id: 1, name: 'TWICE', pathName: '', aliases: '', debutDate: '', disbandDate: '', notes: '', memberships: [], createdAt: '' }
     const g2: Group = { id: 2, name: 'ITZY', pathName: '', aliases: '', debutDate: '', disbandDate: '', notes: '', memberships: [], createdAt: '' }
 
@@ -108,5 +141,7 @@ describe('archival helpers', () => {
       .toBe('movies/int/2021/')
     expect(suggestPath({ mediaType: movies, drive, groups: [], primaryGroupId: null, artists: [], year: 2024, language: 'KOR' }))
       .toBe('Archive-01/movies/kor/2024/')
+    expect(suggestPath({ mediaType: movies, drive: s3Drive, groups: [], primaryGroupId: null, artists: [], year: 2024, language: 'kor' }))
+      .toBe('s3://example-bucket/movies/kor/2024/')
   })
 })

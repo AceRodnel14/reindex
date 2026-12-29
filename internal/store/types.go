@@ -60,14 +60,16 @@ type Drive struct {
 	Name      string    `json:"name"`
 	RootPath  string    `json:"rootPath"`
 	Notes     string    `json:"notes"`
+	IsDefault bool      `json:"isDefault"`
 	CreatedAt time.Time `json:"createdAt"`
 }
 
 // DriveInput is the editable part of a drive.
 type DriveInput struct {
-	Name     string `json:"name"`
-	RootPath string `json:"rootPath"`
-	Notes    string `json:"notes"`
+	Name      string `json:"name"`
+	RootPath  string `json:"rootPath"`
+	Notes     string `json:"notes"`
+	IsDefault bool   `json:"isDefault"`
 }
 
 // Validate trims and checks DriveInput.

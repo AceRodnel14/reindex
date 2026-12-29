@@ -146,7 +146,7 @@ func MembershipActiveFor(startDate, endDate, mediaDate string, year *int) bool {
 }
 
 // DetectDateFromTitle scans title for a 6-digit YYMMDD token bounded by non-digits.
-// Years 90-99 map to 1990-1999; 00-39 map to 2000-2039.
+// Years 50-99 map to 1950-1999; 00-49 map to 2000-2049.
 func DetectDateFromTitle(title string) (string, int, bool) {
 	n := len(title)
 	for i := 0; i < n; {
@@ -163,15 +163,9 @@ func DetectDateFromTitle(title string) (string, int, bool) {
 			yy, _ := strconv.Atoi(tok[0:2])
 			mm, _ := strconv.Atoi(tok[2:4])
 			dd, _ := strconv.Atoi(tok[4:6])
-			var year int
-			switch {
-			case yy <= 39:
-				year = 2000 + yy
-			case yy >= 90:
+			year := 2000 + yy
+			if yy >= 50 {
 				year = 1900 + yy
-			default:
-				i = j
-				continue
 			}
 			if validCalendarDate(year, mm, dd) {
 				return fmt.Sprintf("%04d-%02d-%02d", year, mm, dd), year, true
@@ -183,13 +177,18 @@ func DetectDateFromTitle(title string) (string, int, bool) {
 }
 
 // CleanPath normalizes slashes for comparison and storage while preserving
-// an optional leading slash (Unix root) or Windows drive prefix (e.g. D:/).
+// an optional URL scheme (e.g. s3://), leading slash (Unix root), or Windows drive prefix (e.g. D:/).
 func CleanPath(p string) string {
 	s := strings.TrimSpace(strings.ReplaceAll(p, "\\", "/"))
 	if s == "" {
 		return ""
 	}
-	leadingSlash := strings.HasPrefix(s, "/")
+	scheme := ""
+	if idx := strings.Index(s, "://"); idx > 0 && isURLScheme(s[:idx]) {
+		scheme = s[:idx+3]
+		s = s[idx+3:]
+	}
+	leadingSlash := scheme == "" && strings.HasPrefix(s, "/")
 	parts := strings.Split(s, "/")
 	kept := make([]string, 0, len(parts))
 	for _, part := range parts {
@@ -200,19 +199,45 @@ func CleanPath(p string) string {
 		kept = append(kept, part)
 	}
 	if len(kept) == 0 {
+		if scheme != "" {
+			return scheme
+		}
 		if leadingSlash {
 			return "/"
 		}
 		return ""
 	}
 	out := strings.Join(kept, "/")
-	if leadingSlash {
+	if scheme != "" {
+		out = scheme + out
+	} else if leadingSlash {
 		out = "/" + out
 	}
 	if !strings.HasSuffix(out, "/") {
 		out += "/"
 	}
 	return out
+}
+
+func isURLScheme(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		isLetter := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+		isDigit := c >= '0' && c <= '9'
+		if i == 0 {
+			if !isLetter {
+				return false
+			}
+			continue
+		}
+		if !isLetter && !isDigit && c != '+' && c != '-' && c != '.' {
+			return false
+		}
+	}
+	return true
 }
 
 // SuggestPath expands a media type's path template using available metadata.

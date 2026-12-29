@@ -137,7 +137,13 @@ func (f *fakeStore) CreateDrive(_ context.Context, in store.DriveInput) (store.D
 			return store.Drive{}, store.ErrExists
 		}
 	}
-	d := store.Drive{ID: f.alloc(), Name: in.Name, RootPath: in.RootPath, Notes: in.Notes, CreatedAt: time.Now()}
+	isDefault := in.IsDefault || len(f.drives) == 0
+	if isDefault {
+		for i := range f.drives {
+			f.drives[i].IsDefault = false
+		}
+	}
+	d := store.Drive{ID: f.alloc(), Name: in.Name, RootPath: in.RootPath, Notes: in.Notes, IsDefault: isDefault, CreatedAt: time.Now()}
 	f.drives = append(f.drives, d)
 	return d, nil
 }
@@ -145,18 +151,28 @@ func (f *fakeStore) CreateDrive(_ context.Context, in store.DriveInput) (store.D
 func (f *fakeStore) UpdateDrive(_ context.Context, id int64, in store.DriveInput) (store.Drive, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	idx := -1
 	for i, d := range f.drives {
 		if d.ID != id && strings.EqualFold(d.Name, in.Name) {
 			return store.Drive{}, store.ErrExists
 		}
 		if d.ID == id {
-			f.drives[i].Name = in.Name
-			f.drives[i].RootPath = in.RootPath
-			f.drives[i].Notes = in.Notes
-			return f.drives[i], nil
+			idx = i
 		}
 	}
-	return store.Drive{}, store.ErrNotFound
+	if idx < 0 {
+		return store.Drive{}, store.ErrNotFound
+	}
+	if in.IsDefault {
+		for i := range f.drives {
+			f.drives[i].IsDefault = false
+		}
+	}
+	f.drives[idx].Name = in.Name
+	f.drives[idx].RootPath = in.RootPath
+	f.drives[idx].Notes = in.Notes
+	f.drives[idx].IsDefault = in.IsDefault
+	return f.drives[idx], nil
 }
 
 func (f *fakeStore) DeleteDrive(_ context.Context, id int64) error {
@@ -167,6 +183,9 @@ func (f *fakeStore) DeleteDrive(_ context.Context, id int64) error {
 		return store.ErrNotFound
 	}
 	f.drives = slices.Delete(f.drives, idx, idx+1)
+	if len(f.drives) == 1 && !f.drives[0].IsDefault {
+		f.drives[0].IsDefault = true
+	}
 	return nil
 }
 
@@ -549,7 +568,7 @@ func (f *fakeStore) ImportBackup(ctx context.Context, payload store.BackupPayloa
 	}
 	res := store.ImportResult{SourceVersion: sourceVersion, MigratedTo: store.CurrentBackupVersion, Mode: mode}
 	for _, d := range payload.Drives {
-		if _, err := f.CreateDrive(ctx, store.DriveInput{Name: d.Name, RootPath: d.RootPath, Notes: d.Notes}); err == nil {
+		if _, err := f.CreateDrive(ctx, store.DriveInput{Name: d.Name, RootPath: d.RootPath, Notes: d.Notes, IsDefault: d.IsDefault}); err == nil {
 			res.Drives.Imported++
 		} else {
 			res.Drives.Skipped++

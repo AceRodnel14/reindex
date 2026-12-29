@@ -13,10 +13,11 @@ export type Drive = {
   name: string
   rootPath: string
   notes: string
+  isDefault: boolean
   createdAt: string
 }
 
-export type DriveInput = { name: string; rootPath: string; notes: string }
+export type DriveInput = { name: string; rootPath: string; notes: string; isDefault?: boolean }
 
 export type MediaType = {
   id: number
