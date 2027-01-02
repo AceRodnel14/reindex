@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -25,16 +26,18 @@ var disallowedSVGElements = map[string]struct{}{
 	"base":          {},
 }
 
-// Appearance holds the app-wide theme mode, accent hue, and optional custom SVG icon.
+var hexColorRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+// Appearance holds the app-wide theme mode, optional #rrggbb hex colour, and optional custom SVG icon.
 type Appearance struct {
-	Mode string  `json:"mode"`
-	Hue  *int    `json:"hue"`
-	Icon *string `json:"icon"`
+	Mode  string  `json:"mode"`
+	Color *string `json:"color"`
+	Icon  *string `json:"icon"`
 }
 
 // DefaultAppearance returns Reindex's default theme settings.
 func DefaultAppearance() Appearance {
-	return Appearance{Mode: "light", Hue: nil, Icon: nil}
+	return Appearance{Mode: "default", Color: nil, Icon: nil}
 }
 
 // ValidateAppearance checks and normalizes an Appearance value.
@@ -42,21 +45,21 @@ func ValidateAppearance(in Appearance) (Appearance, error) {
 	return in.Validate()
 }
 
-// Validate checks and normalizes Mode, Hue, and optional SVG Icon.
+// Validate checks and normalizes Mode, Color, and optional SVG Icon.
 func (a Appearance) Validate() (Appearance, error) {
 	switch a.Mode {
-	case "auto", "light", "dark":
+	case "default", "auto", "light", "dark":
 	default:
-		return Appearance{}, errors.New("mode must be auto, light, or dark")
+		return Appearance{}, errors.New("mode must be default, auto, light, or dark")
 	}
 
 	out := Appearance{Mode: a.Mode}
-	if a.Hue != nil {
-		if *a.Hue < 0 || *a.Hue > 359 {
-			return Appearance{}, errors.New("hue must be between 0 and 359")
+	if a.Color != nil && *a.Color != "" {
+		if !hexColorRe.MatchString(*a.Color) {
+			return Appearance{}, errors.New("color must be a #RRGGBB hex value")
 		}
-		h := *a.Hue
-		out.Hue = &h
+		c := strings.ToLower(*a.Color)
+		out.Color = &c
 	}
 
 	if a.Icon != nil && *a.Icon != "" {

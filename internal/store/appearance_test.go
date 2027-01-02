@@ -15,8 +15,8 @@ func svgDataURL(svg string) *string {
 
 func TestDefaultAppearance(t *testing.T) {
 	got := DefaultAppearance()
-	if got.Mode != "light" || got.Hue != nil || got.Icon != nil {
-		t.Fatalf("DefaultAppearance() = %+v, want {Mode:light Hue:nil Icon:nil}", got)
+	if got.Mode != "default" || got.Color != nil || got.Icon != nil {
+		t.Fatalf("DefaultAppearance() = %+v, want {Mode:default Color:nil Icon:nil}", got)
 	}
 }
 
@@ -40,18 +40,18 @@ func TestAppearanceValidate(t *testing.T) {
 		wantNilI bool
 	}{
 		{
-			name:     "valid light default",
-			in:       Appearance{Mode: "light"},
+			name:     "valid default mode",
+			in:       Appearance{Mode: "default"},
 			wantNilI: true,
 		},
 		{
-			name:     "valid dark with hue 0",
-			in:       Appearance{Mode: "dark", Hue: intPtr(0)},
+			name:     "valid dark with hex color",
+			in:       Appearance{Mode: "dark", Color: strPtr("#2563EB")},
 			wantNilI: true,
 		},
 		{
-			name:     "valid auto with hue 359",
-			in:       Appearance{Mode: "auto", Hue: intPtr(359)},
+			name:     "valid auto with hex color",
+			in:       Appearance{Mode: "auto", Color: strPtr("#059669")},
 			wantNilI: true,
 		},
 		{
@@ -61,7 +61,7 @@ func TestAppearanceValidate(t *testing.T) {
 		},
 		{
 			name: "valid simple SVG icon",
-			in:   Appearance{Mode: "dark", Hue: intPtr(210), Icon: svgDataURL(validSVG)},
+			in:   Appearance{Mode: "dark", Color: strPtr("#7c3aed"), Icon: svgDataURL(validSVG)},
 		},
 		{
 			name: "valid SVG with xml decl comment and fragment refs",
@@ -91,13 +91,13 @@ func TestAppearanceValidate(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name:    "hue negative",
-			in:      Appearance{Mode: "light", Hue: intPtr(-1)},
+			name:    "color short hex rejected",
+			in:      Appearance{Mode: "light", Color: strPtr("#123")},
 			wantErr: true,
 		},
 		{
-			name:    "hue 360 out of range",
-			in:      Appearance{Mode: "light", Hue: intPtr(360)},
+			name:    "color missing hash rejected",
+			in:      Appearance{Mode: "light", Color: strPtr("2563eb")},
 			wantErr: true,
 		},
 		{
@@ -269,17 +269,17 @@ func TestAppearanceValidate(t *testing.T) {
 	}
 
 	t.Run("ValidateAppearance returns independent pointer copies", func(t *testing.T) {
-		h := 42
+		c := "#2563EB"
 		ic := *svgDataURL(validSVG)
-		in := Appearance{Mode: "dark", Hue: &h, Icon: &ic}
+		in := Appearance{Mode: "dark", Color: &c, Icon: &ic}
 		got, err := ValidateAppearance(in)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		h = 99
+		c = "#000000"
 		ic = "mutated"
-		if got.Hue == nil || *got.Hue != 42 {
-			t.Fatalf("Hue aliased caller pointer: got %v", got.Hue)
+		if got.Color == nil || *got.Color != "#2563eb" {
+			t.Fatalf("Color aliased or not normalized: got %v", got.Color)
 		}
 		if got.Icon == nil || *got.Icon == "mutated" {
 			t.Fatalf("Icon aliased caller pointer")

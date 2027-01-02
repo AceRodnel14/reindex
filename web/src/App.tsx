@@ -45,7 +45,7 @@ export function App() {
     getAppearance().then(
       (data) => {
         if (!live) return
-        const theme = normalizeTheme({ mode: data.mode, hue: data.hue })
+        const theme = normalizeTheme({ mode: data.mode, color: data.color })
         applyTheme(theme)
         cacheTheme(theme)
         const icon = isValidIconDataUrl(data.icon) ? data.icon : null
@@ -144,7 +144,11 @@ export function App() {
               <Icon name="logout" /> Logout
             </button>
           )}
-          <Menu label="Menu" items={[{ label: 'Appearance', onClick: () => setAppearance(true) }]} />
+          <Menu
+            label="Menu"
+            items={[{ label: 'Appearance', onClick: () => setAppearance(true) }]}
+            footer={session.version ? `reindex v${session.version}` : undefined}
+          />
         </span>
       </header>
 

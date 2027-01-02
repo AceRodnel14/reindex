@@ -9,13 +9,14 @@ RUN npm run build
 
 FROM --platform=$BUILDPLATFORM golang:1.26-alpine3.24 AS build
 ARG TARGETOS TARGETARCH
+ARG VERSION=0.6.0
 WORKDIR /src
 COPY go.mod go.sum* ./
 RUN go mod download
 COPY . .
 COPY --from=web /web/dist ./web/dist
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags="-s -w" -o /out/app ./cmd/app
+    go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/app ./cmd/app
 
 FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=build /out/app /app

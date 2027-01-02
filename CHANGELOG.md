@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0 - 2026-12-31
+
+- Replaced the accent hue slider with a paired light/dark hex palette, curated colour swatches, and a custom `#RRGGBB` colour picker in Appearance.
+- Added a `Default` appearance mode that follows the domain's `/.well-known/theme.json` setting while keeping per-app `Light`, `Dark`, and `Auto` overrides pinned locally.
+- Added the Reindex version footer to the upper-right Menu dropdown.
+
 ## 0.5.0 - 2026-12-29
 
 - Storage drives now support a default drive: a single configured drive is used automatically when adding media, and a checkbox column in Settings lets you choose which drive is the default when multiple drives exist.

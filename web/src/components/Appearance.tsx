@@ -9,16 +9,28 @@ import {
   sanitizeSvgToDataUrl,
   useAppIcon,
 } from '../icon'
-import { applyTheme, cacheTheme, currentTheme, DEFAULT_HUE, normalizeTheme, type Theme, type ThemeMode } from '../theme'
+import {
+  applyTheme,
+  cacheTheme,
+  COLOR_SWATCHES,
+  currentDomainMode,
+  currentTheme,
+  DEFAULT_PALETTE,
+  normalizeHex,
+  normalizeTheme,
+  onDomainModeChange,
+  type Theme,
+  type ThemeMode,
+} from '../theme'
 import { Logo } from './Logo'
 import { ErrorNote, errMsg } from './ui'
 
 const MODES: { value: ThemeMode; label: string }[] = [
+  { value: 'default', label: 'Default' },
   { value: 'light', label: 'Light' },
   { value: 'dark', label: 'Dark' },
   { value: 'auto', label: 'Auto' },
 ]
-const STOPS = Array.from({ length: 13 }, (_, i) => `hsl(${i * 30} 85% 50%)`).join(', ')
 
 /**
  * Mode, accent colour, and custom SVG app icon picker. Changes apply at once and are cached
@@ -26,8 +38,9 @@ const STOPS = Array.from({ length: 13 }, (_, i) => `hsl(${i * 30} 85% 50%)`).joi
  * value is restored.
  */
 export function Appearance({ onSave }: { onSave?: (a: AppearanceData) => Promise<void> }) {
-  // Start from the theme and icon applied right now, not from a possibly stale copy.
   const [theme, setTheme] = useState(() => currentTheme())
+  const [domainMode, setDomainMode] = useState(() => currentDomainMode())
+  const [hexInput, setHexInput] = useState(() => currentTheme().color ?? '')
   const icon = useAppIcon()
   const [error, setError] = useState<string | null>(null)
   const savedTheme = useRef(theme)
@@ -35,18 +48,20 @@ export function Appearance({ onSave }: { onSave?: (a: AppearanceData) => Promise
   const timer = useRef<number | undefined>(undefined)
   const themeSeq = useRef(0)
   const iconSeq = useRef(0)
-  const sliderRef = useRef<HTMLInputElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    // Draw the slider track gradient through the CSSOM (inline style attributes are blocked by the CSP).
-    sliderRef.current?.style.setProperty('--stops', STOPS)
-    return () => window.clearTimeout(timer.current)
+    const off = onDomainModeChange(() => setDomainMode(currentDomainMode()))
+    return () => {
+      off()
+      window.clearTimeout(timer.current)
+    }
   }, [])
 
   function changeTheme(patch: Partial<Theme>) {
     const next = normalizeTheme({ ...theme, ...patch })
     setTheme(next)
+    if ('color' in patch) setHexInput(next.color ?? '')
     applyTheme(next)
     cacheTheme(next)
     if (!onSave) {
@@ -65,11 +80,24 @@ export function Appearance({ onSave }: { onSave?: (a: AppearanceData) => Promise
           if (mine !== themeSeq.current) return
           setError(e instanceof Error ? e.message : 'Could not save appearance')
           setTheme(savedTheme.current)
+          setHexInput(savedTheme.current.color ?? '')
           applyTheme(savedTheme.current)
           cacheTheme(savedTheme.current)
         },
       )
     }, 300)
+  }
+
+  function handleHexText(raw: string) {
+    setHexInput(raw)
+    const trimmed = raw.trim()
+    if (trimmed === '') {
+      changeTheme({ color: null })
+      return
+    }
+    const candidate = trimmed.startsWith('#') ? trimmed : `#${trimmed}`
+    const norm = normalizeHex(candidate)
+    if (norm) changeTheme({ color: norm })
   }
 
   function commitIcon(nextIcon: string | null) {
@@ -100,7 +128,6 @@ export function Appearance({ onSave }: { onSave?: (a: AppearanceData) => Promise
   async function handleIconFile(e: ChangeEvent<HTMLInputElement>) {
     const input = e.target
     const file = input.files?.[0]
-    // Reset input value so re-selecting the same file triggers onChange again.
     input.value = ''
     if (!file) return
     try {
@@ -114,6 +141,14 @@ export function Appearance({ onSave }: { onSave?: (a: AppearanceData) => Promise
       setError(errMsg(err))
     }
   }
+
+  const pickerValue = theme.color ?? DEFAULT_PALETTE.light['--accent']
+  const modeHint =
+    theme.mode === 'default'
+      ? `Follows this domain's default (${domainMode}). Choose Light, Dark, or Auto to override for this app.`
+      : theme.mode === 'auto'
+        ? "Auto follows your device's light or dark setting and ignores the domain default."
+        : `Pinned to ${theme.mode} mode for this app (ignores the domain default).`
 
   return (
     <div className="stack">
@@ -133,33 +168,64 @@ export function Appearance({ onSave }: { onSave?: (a: AppearanceData) => Promise
             </button>
           ))}
         </div>
-        <span className="hint">Auto follows your device's light or dark setting.</span>
+        <span className="hint">{modeHint}</span>
       </div>
       <div className="field">
-        <label className="field-label" htmlFor="hue">Accent colour</label>
-        <input
-          ref={sliderRef}
-          id="hue"
-          className="hue"
-          type="range"
-          min={0}
-          max={359}
-          step={1}
-          value={theme.hue ?? DEFAULT_HUE}
-          onChange={(e) => changeTheme({ hue: Number(e.target.value) })}
-          aria-valuetext={theme.hue === null ? 'Default' : `Hue ${theme.hue}`}
-        />
-        <div className="row between">
-          <span className="hint">{theme.hue === null ? 'Default' : `Custom hue ${theme.hue}`}</span>
+        <span className="field-label" id="color-label">Accent colour</span>
+        <div className="swatches" role="radiogroup" aria-labelledby="color-label">
+          {COLOR_SWATCHES.map((s) => {
+            const active = theme.color === s.hex
+            return (
+              <button
+                key={s.hex}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                aria-label={`${s.label} (${s.hex})`}
+                title={`${s.label} (${s.hex})`}
+                className={active ? 'swatch on' : 'swatch'}
+                onClick={() => changeTheme({ color: s.hex })}
+              >
+                <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10" fill={s.hex} />
+                </svg>
+              </button>
+            )
+          })}
+        </div>
+        <div className="color-row">
+          <input
+            id="accent-picker"
+            type="color"
+            className="color-picker"
+            aria-label="Custom accent colour picker"
+            value={pickerValue}
+            onChange={(e) => changeTheme({ color: e.target.value })}
+          />
+          <input
+            id="accent-hex"
+            type="text"
+            className="input mono color-hex"
+            aria-label="Custom accent hex code"
+            placeholder={DEFAULT_PALETTE.light['--accent']}
+            maxLength={7}
+            spellCheck={false}
+            value={hexInput}
+            onChange={(e) => handleHexText(e.target.value)}
+            onBlur={() => setHexInput(theme.color ?? '')}
+          />
           <button
             type="button"
             className="btn small"
-            disabled={theme.hue === null}
-            onClick={() => changeTheme({ hue: null })}
+            disabled={theme.color === null}
+            onClick={() => changeTheme({ color: null })}
           >
             Reset colour
           </button>
         </div>
+        <span className="hint">
+          {theme.color === null ? `Using app default (${DEFAULT_PALETTE.light['--accent']}).` : `Custom colour ${theme.color}.`}
+        </span>
       </div>
       <div className="field">
         <span className="field-label" id="icon-label">App icon</span>

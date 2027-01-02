@@ -46,7 +46,7 @@ func New(cfg Config, st store.Store, static fs.FS) (*Server, error) {
 	})
 	mux.HandleFunc("GET /readyz", s.handleReadyz)
 	mux.HandleFunc("GET /api/info", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"base_url": cfg.BaseURL})
+		writeJSON(w, http.StatusOK, map[string]string{"base_url": cfg.BaseURL, "version": cfg.Version})
 	})
 	mux.HandleFunc("/api/info", methodNotAllowed(http.MethodGet))
 
@@ -166,9 +166,10 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]bool{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"login_required": s.auth != nil,
 		"authenticated":  s.auth == nil || s.auth.valid(r),
+		"version":        s.cfg.Version,
 	})
 }
 

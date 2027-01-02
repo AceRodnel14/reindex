@@ -30,7 +30,7 @@ describe('api client', () => {
   })
 
   test('gets and saves appearance via /api/appearance', async () => {
-    const payload = { mode: 'dark' as const, hue: 210, icon: null }
+    const payload = { mode: 'dark' as const, color: '#2563eb', icon: null }
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify(payload), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify(payload), { status: 200 }))

@@ -18,6 +18,9 @@ import (
 	"gitlab.com/acerodnel/reindex/internal/store"
 )
 
+// version is the release; override at build time with -ldflags "-X main.version=1.2.3".
+var version = "0.6.0"
+
 // static is the embedded web UI; nil for a backend-only build (web.go sets it).
 var static fs.FS
 
@@ -36,6 +39,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	cfg.Version = version
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel})))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -53,7 +57,7 @@ func run() error {
 
 	errc := make(chan error, 1)
 	go func() {
-		slog.Info("listening", "addr", srv.Addr, "base_url", cfg.BaseURL)
+		slog.Info("listening", "addr", srv.Addr, "base_url", cfg.BaseURL, "version", version)
 		errc <- srv.ListenAndServe()
 	}()
 

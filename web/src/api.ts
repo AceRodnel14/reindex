@@ -1,10 +1,10 @@
 import type { ThemeMode } from './theme'
 
-export type Session = { login_required: boolean; authenticated: boolean }
+export type Session = { login_required: boolean; authenticated: boolean; version?: string }
 
 export type AppearanceData = {
   mode: ThemeMode
-  hue: number | null
+  color: string | null
   icon: string | null
 }
 

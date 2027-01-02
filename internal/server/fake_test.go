@@ -65,9 +65,9 @@ func (f *fakeStore) Ping(_ context.Context) error { return f.pingErr }
 
 func cloneAppearance(a store.Appearance) store.Appearance {
 	out := store.Appearance{Mode: a.Mode}
-	if a.Hue != nil {
-		h := *a.Hue
-		out.Hue = &h
+	if a.Color != nil {
+		c := *a.Color
+		out.Color = &c
 	}
 	if a.Icon != nil {
 		i := *a.Icon

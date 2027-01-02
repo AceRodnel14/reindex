@@ -14,6 +14,7 @@ type Config struct {
 	LogLevel    slog.Level
 	DatabaseURL string
 	LoginPass   string
+	Version     string
 }
 
 // LoadConfig reads the config through getenv (os.Getenv, or a map in tests).

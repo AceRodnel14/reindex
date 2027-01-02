@@ -262,8 +262,8 @@ func TestAppearanceAPI(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
 		t.Fatalf("decode appearance: %v", err)
 	}
-	if got.Mode != "light" || got.Hue != nil || got.Icon != nil {
-		t.Fatalf("default appearance = %+v, want {Mode:light Hue:nil Icon:nil}", got)
+	if got.Mode != "default" || got.Color != nil || got.Icon != nil {
+		t.Fatalf("default appearance = %+v, want {Mode:default Color:nil Icon:nil}", got)
 	}
 
 	// PUT /api/appearance requires authentication when LOGIN_PASS is set.
@@ -295,8 +295,8 @@ func TestAppearanceAPI(t *testing.T) {
 		body map[string]any
 	}{
 		{"bad mode", map[string]any{"mode": "neon"}},
-		{"bad hue negative", map[string]any{"mode": "dark", "hue": -5}},
-		{"bad hue 360", map[string]any{"mode": "dark", "hue": 360}},
+		{"bad color short", map[string]any{"mode": "dark", "color": "#123"}},
+		{"bad color invalid", map[string]any{"mode": "dark", "color": "#zzzzzz"}},
 		{"script svg", map[string]any{"mode": "dark", "icon": badSVG}},
 		{"onload svg", map[string]any{"mode": "dark", "icon": badOnload}},
 	}
@@ -310,9 +310,9 @@ func TestAppearanceAPI(t *testing.T) {
 	// Valid PUT updates mode, hue, and icon and persists across GET.
 	validSVG := "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>`))
 	putRec := doJSON(t, srv, http.MethodPut, "/api/appearance", map[string]any{
-		"mode": "dark",
-		"hue":  245,
-		"icon": validSVG,
+		"mode":  "dark",
+		"color": "#7C3AED",
+		"icon":  validSVG,
 	}, cookies...)
 	if putRec.Code != http.StatusOK {
 		t.Fatalf("PUT valid appearance: got %d %s, want 200", putRec.Code, putRec.Body.String())
@@ -321,7 +321,7 @@ func TestAppearanceAPI(t *testing.T) {
 	if err := json.NewDecoder(putRec.Body).Decode(&updated); err != nil {
 		t.Fatalf("decode updated appearance: %v", err)
 	}
-	if updated.Mode != "dark" || updated.Hue == nil || *updated.Hue != 245 || updated.Icon == nil || *updated.Icon != validSVG {
+	if updated.Mode != "dark" || updated.Color == nil || *updated.Color != "#7c3aed" || updated.Icon == nil || *updated.Icon != validSVG {
 		t.Fatalf("updated appearance = %+v, unexpected", updated)
 	}
 
@@ -334,15 +334,15 @@ func TestAppearanceAPI(t *testing.T) {
 	if err := json.NewDecoder(getRec.Body).Decode(&persisted); err != nil {
 		t.Fatalf("decode persisted appearance: %v", err)
 	}
-	if persisted.Mode != "dark" || persisted.Hue == nil || *persisted.Hue != 245 || persisted.Icon == nil || *persisted.Icon != validSVG {
+	if persisted.Mode != "dark" || persisted.Color == nil || *persisted.Color != "#7c3aed" || persisted.Icon == nil || *persisted.Icon != validSVG {
 		t.Fatalf("persisted appearance = %+v, unexpected", persisted)
 	}
 
 	// Reset icon via empty string normalizes to null and persists.
 	resetRec := doJSON(t, srv, http.MethodPut, "/api/appearance", map[string]any{
-		"mode": "auto",
-		"hue":  nil,
-		"icon": "",
+		"mode":  "default",
+		"color": nil,
+		"icon":  "",
 	}, cookies...)
 	if resetRec.Code != http.StatusOK {
 		t.Fatalf("PUT reset icon: got %d %s, want 200", resetRec.Code, resetRec.Body.String())
@@ -351,8 +351,8 @@ func TestAppearanceAPI(t *testing.T) {
 	if err := json.NewDecoder(resetRec.Body).Decode(&reset); err != nil {
 		t.Fatalf("decode reset appearance: %v", err)
 	}
-	if reset.Mode != "auto" || reset.Hue != nil || reset.Icon != nil {
-		t.Fatalf("reset appearance = %+v, want {Mode:auto Hue:nil Icon:nil}", reset)
+	if reset.Mode != "default" || reset.Color != nil || reset.Icon != nil {
+		t.Fatalf("reset appearance = %+v, want {Mode:default Color:nil Icon:nil}", reset)
 	}
 
 	getAfterReset := doJSON(t, srv, http.MethodGet, "/api/appearance", nil)
@@ -360,8 +360,8 @@ func TestAppearanceAPI(t *testing.T) {
 	if err := json.NewDecoder(getAfterReset.Body).Decode(&afterReset); err != nil {
 		t.Fatalf("decode after reset: %v", err)
 	}
-	if afterReset.Mode != "auto" || afterReset.Hue != nil || afterReset.Icon != nil {
-		t.Fatalf("after reset = %+v, want {Mode:auto Hue:nil Icon:nil}", afterReset)
+	if afterReset.Mode != "default" || afterReset.Color != nil || afterReset.Icon != nil {
+		t.Fatalf("after reset = %+v, want {Mode:default Color:nil Icon:nil}", afterReset)
 	}
 }
 
