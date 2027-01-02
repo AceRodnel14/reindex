@@ -56,14 +56,48 @@ func TestParseAndMigrateBackup(t *testing.T) {
 		}
 	})
 
-	t.Run("accepts current v4 backup with default drive flag", func(t *testing.T) {
-		raw := []byte(`{"app":"reindex","schemaVersion":4,"drives":[{"id":1,"name":"aws","isDefault":true}]}`)
+	t.Run("migrates v4 backup to v5 with empty group and artist language", func(t *testing.T) {
+		raw := []byte(`{"app":"reindex","schemaVersion":4,"drives":[{"id":1,"name":"aws","isDefault":true}],"groups":[{"id":1,"name":"ITZY"}],"artists":[{"id":1,"name":"Yeji"}]}`)
 		p, srcVer, err := ParseAndMigrateBackup(raw)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if srcVer != 4 || p.SchemaVersion != CurrentBackupVersion || len(p.Drives) != 1 || !p.Drives[0].IsDefault {
 			t.Fatalf("unexpected payload: %+v", p)
+		}
+		if len(p.Groups) != 1 || p.Groups[0].Language != "" || len(p.Artists) != 1 || p.Artists[0].Language != "" {
+			t.Fatalf("expected empty default languages on migrated v4 backup, got groups=%+v artists=%+v", p.Groups, p.Artists)
+		}
+	})
+
+	t.Run("migrates v5 backup to v6 preserving group and artist languages", func(t *testing.T) {
+		raw := []byte(`{"app":"reindex","schemaVersion":5,"mediaTypes":[{"id":1,"slug":"music_programs","label":"Music Programs","pathTemplate":"{drive}/{media_type}/"}],"groups":[{"id":1,"name":"ITZY","language":"kor"}],"artists":[{"id":1,"name":"Lia","language":"eng"}]}`)
+		p, srcVer, err := ParseAndMigrateBackup(raw)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if srcVer != 5 || p.SchemaVersion != CurrentBackupVersion {
+			t.Fatalf("got src=%d schema=%d", srcVer, p.SchemaVersion)
+		}
+		if len(p.Groups) != 1 || p.Groups[0].Language != "kor" || len(p.Artists) != 1 || p.Artists[0].Language != "eng" {
+			t.Fatalf("unexpected languages: groups=%+v artists=%+v", p.Groups, p.Artists)
+		}
+		if len(p.MediaTypes) != 1 || p.MediaTypes[0].FolderPathTemplate != "" || p.MediaTypes[0].IsDefault {
+			t.Fatalf("unexpected migrated media type: %+v", p.MediaTypes)
+		}
+	})
+
+	t.Run("accepts current v6 backup with folder path template and default media type", func(t *testing.T) {
+		raw := []byte(`{"app":"reindex","schemaVersion":6,"mediaTypes":[{"id":1,"slug":"music_programs","label":"Music Programs","pathTemplate":"{drive}/{media_type}/","folderPathTemplate":"{drive}/{media_type}/{date}/","isDefault":true}]}`)
+		p, srcVer, err := ParseAndMigrateBackup(raw)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if srcVer != 6 || p.SchemaVersion != CurrentBackupVersion {
+			t.Fatalf("got src=%d schema=%d", srcVer, p.SchemaVersion)
+		}
+		if len(p.MediaTypes) != 1 || p.MediaTypes[0].FolderPathTemplate != "{drive}/{media_type}/{date}/" || !p.MediaTypes[0].IsDefault {
+			t.Fatalf("unexpected media types: %+v", p.MediaTypes)
 		}
 	})
 

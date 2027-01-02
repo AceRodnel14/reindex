@@ -618,3 +618,188 @@ func TestDefaultDrive(t *testing.T) {
 		t.Fatalf("expected sole remaining drive to be default, got %+v", drives)
 	}
 }
+
+func TestGroupAndArtistLanguageAPI(t *testing.T) {
+	cfg, _ := LoadConfig(func(string) string { return "" })
+	srv, err := New(cfg, newFakeStore(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Reject invalid 2-letter language on group and artist.
+	if rec := doJSON(t, srv, http.MethodPost, "/api/groups", map[string]string{"name": "BadGroup", "language": "kr"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid group language: got %d, want 400", rec.Code)
+	}
+	if rec := doJSON(t, srv, http.MethodPost, "/api/artists", map[string]string{"name": "BadArtist", "language": "en"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid artist language: got %d, want 400", rec.Code)
+	}
+
+	// Create group with language normalized to lowercase.
+	gRec := doJSON(t, srv, http.MethodPost, "/api/groups", map[string]string{"name": "ITZY", "language": "KOR"})
+	if gRec.Code != http.StatusCreated {
+		t.Fatalf("create group: %d %s", gRec.Code, gRec.Body.String())
+	}
+	var group store.Group
+	_ = json.NewDecoder(gRec.Body).Decode(&group)
+	if group.Language != "kor" {
+		t.Fatalf("group.Language = %q, want kor", group.Language)
+	}
+
+	// Create two artists in the same group: one inheriting (blank), one with an override.
+	a1Rec := doJSON(t, srv, http.MethodPost, "/api/artists", map[string]string{"name": "Yeji"})
+	if a1Rec.Code != http.StatusCreated {
+		t.Fatalf("create Yeji: %d %s", a1Rec.Code, a1Rec.Body.String())
+	}
+	var yeji store.Artist
+	_ = json.NewDecoder(a1Rec.Body).Decode(&yeji)
+	if yeji.Language != "" {
+		t.Fatalf("yeji.Language = %q, want empty", yeji.Language)
+	}
+
+	a2Rec := doJSON(t, srv, http.MethodPost, "/api/artists", map[string]string{"name": "Lia", "language": "ENG"})
+	if a2Rec.Code != http.StatusCreated {
+		t.Fatalf("create Lia: %d %s", a2Rec.Code, a2Rec.Body.String())
+	}
+	var lia store.Artist
+	_ = json.NewDecoder(a2Rec.Body).Decode(&lia)
+	if lia.Language != "eng" {
+		t.Fatalf("lia.Language = %q, want eng", lia.Language)
+	}
+
+	// Link both to ITZY.
+	for _, aid := range []int64{yeji.ID, lia.ID} {
+		mRec := doJSON(t, srv, http.MethodPost, "/api/groups/3/memberships", map[string]any{"artistId": aid})
+		if mRec.Code != http.StatusCreated {
+			t.Fatalf("add membership %d: %d %s", aid, mRec.Code, mRec.Body.String())
+		}
+	}
+
+	// Update Lia's language to jpn and verify group and Yeji remain unchanged.
+	updLia := doJSON(t, srv, http.MethodPut, "/api/artists/5", map[string]string{"name": "Lia", "language": "JPN"})
+	if updLia.Code != http.StatusOK {
+		t.Fatalf("update Lia: %d %s", updLia.Code, updLia.Body.String())
+	}
+	bootRec := doJSON(t, srv, http.MethodGet, "/api/bootstrap", nil)
+	var boot store.Bootstrap
+	_ = json.NewDecoder(bootRec.Body).Decode(&boot)
+	if len(boot.Groups) != 1 || boot.Groups[0].Language != "kor" {
+		t.Fatalf("group language changed unexpectedly: %+v", boot.Groups)
+	}
+	if len(boot.Artists) != 2 || boot.Artists[0].Language != "" || boot.Artists[1].Language != "jpn" {
+		t.Fatalf("expected Yeji=\"\" and Lia=\"jpn\", got %+v", boot.Artists)
+	}
+
+	// Updating group language does not modify existing media.
+	medRec := doJSON(t, srv, http.MethodPost, "/api/media", map[string]any{
+		"title":       "Existing Clip.mp4",
+		"mediaTypeId": 1,
+		"groupIds":    []int64{group.ID},
+	})
+	if medRec.Code != http.StatusCreated {
+		t.Fatalf("create media: %d %s", medRec.Code, medRec.Body.String())
+	}
+	updGroup := doJSON(t, srv, http.MethodPut, "/api/groups/3", map[string]string{"name": "ITZY", "language": "jpn"})
+	if updGroup.Code != http.StatusOK {
+		t.Fatalf("update group: %d %s", updGroup.Code, updGroup.Body.String())
+	}
+	listRec := doJSON(t, srv, http.MethodGet, "/api/media", nil)
+	var mediaList []store.Media
+	_ = json.NewDecoder(listRec.Body).Decode(&mediaList)
+	if len(mediaList) != 1 || mediaList[0].Language != "int" {
+		t.Fatalf("existing media language should remain int, got %+v", mediaList)
+	}
+}
+
+func TestMediaTypeOrderDefaultAndFolderTemplate(t *testing.T) {
+	cfg, _ := LoadConfig(func(string) string { return "" })
+	srv, err := New(cfg, newFakeStore(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Create a third media type with both file and folder path templates and mark it default.
+	cr := doJSON(t, srv, http.MethodPost, "/api/media-types", map[string]any{
+		"slug":               "music_programs",
+		"label":              "Music Programs",
+		"pathTemplate":       "{drive}/{media_type}/",
+		"folderPathTemplate": "{drive}/{media_type}/{date}/",
+		"isDefault":          true,
+	})
+	if cr.Code != http.StatusCreated {
+		t.Fatalf("create media type: %d %s", cr.Code, cr.Body.String())
+	}
+	var mp store.MediaType
+	_ = json.NewDecoder(cr.Body).Decode(&mp)
+	if !mp.IsDefault || mp.FolderPathTemplate != "{drive}/{media_type}/{date}/" {
+		t.Fatalf("unexpected created media type: %+v", mp)
+	}
+
+	// ListMediaTypes always returns the default media type first.
+	listRec := doJSON(t, srv, http.MethodGet, "/api/media-types", nil)
+	var types []store.MediaType
+	_ = json.NewDecoder(listRec.Body).Decode(&types)
+	if len(types) != 3 || types[0].ID != mp.ID || !types[0].IsDefault {
+		t.Fatalf("expected default media type first, got %+v", types)
+	}
+
+	// Reorder endpoint updates sort order while keeping default first.
+	reRec := doJSON(t, srv, http.MethodPut, "/api/media-types-order", map[string]any{
+		"ids": []int64{mp.ID, 2, 1},
+	})
+	if reRec.Code != http.StatusOK {
+		t.Fatalf("reorder media types: %d %s", reRec.Code, reRec.Body.String())
+	}
+	var reordered []store.MediaType
+	_ = json.NewDecoder(reRec.Body).Decode(&reordered)
+	if len(reordered) != 3 || reordered[0].ID != mp.ID || reordered[1].ID != 2 || reordered[2].ID != 1 {
+		t.Fatalf("unexpected reordered media types: %+v", reordered)
+	}
+
+	// Reject invalid reorder payloads.
+	for _, body := range []map[string]any{
+		{"ids": []int64{}},
+		{"ids": []int64{1, 1}},
+		{"ids": []int64{-1}},
+	} {
+		bad := doJSON(t, srv, http.MethodPut, "/api/media-types-order", body)
+		if bad.Code != http.StatusBadRequest {
+			t.Fatalf("invalid reorder %+v: got %d, want 400", body, bad.Code)
+		}
+	}
+
+	// Unknown ID in reorder returns 404.
+	if nf := doJSON(t, srv, http.MethodPut, "/api/media-types-order", map[string]any{"ids": []int64{999}}); nf.Code != http.StatusNotFound {
+		t.Fatalf("unknown reorder id: got %d, want 404", nf.Code)
+	}
+
+	// File media uses PathTemplate; Folder/Series media uses FolderPathTemplate with {date}.
+	fileRec := doJSON(t, srv, http.MethodPost, "/api/media", map[string]any{
+		"title":       "240514 Inkigayo.mp4",
+		"isFolder":    false,
+		"mediaTypeId": mp.ID,
+		"mediaDate":   "240514",
+	})
+	if fileRec.Code != http.StatusCreated {
+		t.Fatalf("create file media: %d %s", fileRec.Code, fileRec.Body.String())
+	}
+	var fileMed store.Media
+	_ = json.NewDecoder(fileRec.Body).Decode(&fileMed)
+	if fileMed.SuggestedPath != "music_programs/" {
+		t.Fatalf("file suggestedPath = %q, want music_programs/", fileMed.SuggestedPath)
+	}
+
+	folderRec := doJSON(t, srv, http.MethodPost, "/api/media", map[string]any{
+		"title":       "240514 Inkigayo Full",
+		"isFolder":    true,
+		"mediaTypeId": mp.ID,
+		"mediaDate":   "240514",
+	})
+	if folderRec.Code != http.StatusCreated {
+		t.Fatalf("create folder media: %d %s", folderRec.Code, folderRec.Body.String())
+	}
+	var folderMed store.Media
+	_ = json.NewDecoder(folderRec.Body).Decode(&folderMed)
+	if folderMed.SuggestedPath != "music_programs/2024-05-14/" {
+		t.Fatalf("folder suggestedPath = %q, want music_programs/2024-05-14/", folderMed.SuggestedPath)
+	}
+}

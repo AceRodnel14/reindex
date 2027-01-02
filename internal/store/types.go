@@ -54,6 +54,16 @@ func NormalizeLanguage(raw string) (string, error) {
 	return s, nil
 }
 
+// NormalizeOptionalLanguage trims and lowercases an optional 3-letter language
+// code. Empty values stay empty (meaning unset / inherit from group).
+func NormalizeOptionalLanguage(raw string) (string, error) {
+	s := strings.TrimSpace(strings.ToLower(raw))
+	if s == "" {
+		return "", nil
+	}
+	return NormalizeLanguage(s)
+}
+
 // Drive is an optional archival storage drive/root.
 type Drive struct {
 	ID        int64     `json:"id"`
@@ -98,22 +108,35 @@ func (d Drive) PathSegment() string {
 	return d.Name
 }
 
-// MediaType defines a category of archival media and its path template.
+// MediaType defines a category of archival media and its path templates.
 type MediaType struct {
-	ID           int64     `json:"id"`
-	Slug         string    `json:"slug"`
-	Label        string    `json:"label"`
-	PathTemplate string    `json:"pathTemplate"`
-	SortOrder    int       `json:"sortOrder"`
-	CreatedAt    time.Time `json:"createdAt"`
+	ID                 int64     `json:"id"`
+	Slug               string    `json:"slug"`
+	Label              string    `json:"label"`
+	PathTemplate       string    `json:"pathTemplate"`
+	FolderPathTemplate string    `json:"folderPathTemplate"`
+	SortOrder          int       `json:"sortOrder"`
+	IsDefault          bool      `json:"isDefault"`
+	CreatedAt          time.Time `json:"createdAt"`
+}
+
+// EffectiveTemplate returns FolderPathTemplate when isFolder is true and a
+// folder-specific template is configured; otherwise PathTemplate.
+func (mt MediaType) EffectiveTemplate(isFolder bool) string {
+	if isFolder && strings.TrimSpace(mt.FolderPathTemplate) != "" {
+		return strings.TrimSpace(mt.FolderPathTemplate)
+	}
+	return mt.PathTemplate
 }
 
 // MediaTypeInput is the editable part of a media type.
 type MediaTypeInput struct {
-	Slug         string `json:"slug"`
-	Label        string `json:"label"`
-	PathTemplate string `json:"pathTemplate"`
-	SortOrder    int    `json:"sortOrder"`
+	Slug               string `json:"slug"`
+	Label              string `json:"label"`
+	PathTemplate       string `json:"pathTemplate"`
+	FolderPathTemplate string `json:"folderPathTemplate"`
+	SortOrder          int    `json:"sortOrder"`
+	IsDefault          bool   `json:"isDefault"`
 }
 
 // Validate trims and checks MediaTypeInput.
@@ -121,9 +144,7 @@ func (in *MediaTypeInput) Validate() error {
 	in.Slug = strings.TrimSpace(strings.ToLower(in.Slug))
 	in.Label = strings.TrimSpace(in.Label)
 	in.PathTemplate = strings.TrimSpace(in.PathTemplate)
-	if in.SortOrder == 0 {
-		in.SortOrder = 100
-	}
+	in.FolderPathTemplate = strings.TrimSpace(in.FolderPathTemplate)
 	switch {
 	case in.Slug == "":
 		return errors.New("slug is required")
@@ -139,6 +160,10 @@ func (in *MediaTypeInput) Validate() error {
 		return errors.New("path template is required")
 	case utf8.RuneCountInString(in.PathTemplate) > MaxTemplate:
 		return errors.New("path template is too long")
+	case utf8.RuneCountInString(in.FolderPathTemplate) > MaxTemplate:
+		return errors.New("folder path template is too long")
+	case in.SortOrder < 0:
+		return errors.New("sort order cannot be negative")
 	}
 	return nil
 }
@@ -149,6 +174,7 @@ type Artist struct {
 	Name      string    `json:"name"`
 	Aliases   string    `json:"aliases"`
 	PhotoURL  string    `json:"photoUrl"`
+	Language  string    `json:"language"`
 	Notes     string    `json:"notes"`
 	CreatedAt time.Time `json:"createdAt"`
 }
@@ -158,6 +184,7 @@ type ArtistInput struct {
 	Name     string `json:"name"`
 	Aliases  string `json:"aliases"`
 	PhotoURL string `json:"photoUrl"`
+	Language string `json:"language"`
 	Notes    string `json:"notes"`
 }
 
@@ -197,6 +224,11 @@ func (in *ArtistInput) Validate() error {
 		return err
 	}
 	in.PhotoURL = photoURL
+	lang, err := NormalizeOptionalLanguage(in.Language)
+	if err != nil {
+		return err
+	}
+	in.Language = lang
 	switch {
 	case in.Name == "":
 		return errors.New("artist name is required")
@@ -263,6 +295,7 @@ type Group struct {
 	Aliases     string       `json:"aliases"`
 	DebutDate   string       `json:"debutDate"`
 	DisbandDate string       `json:"disbandDate"`
+	Language    string       `json:"language"`
 	Notes       string       `json:"notes"`
 	Memberships []Membership `json:"memberships"`
 	CreatedAt   time.Time    `json:"createdAt"`
@@ -283,6 +316,7 @@ type GroupInput struct {
 	Aliases     string `json:"aliases"`
 	DebutDate   string `json:"debutDate"`
 	DisbandDate string `json:"disbandDate"`
+	Language    string `json:"language"`
 	Notes       string `json:"notes"`
 }
 
@@ -292,6 +326,11 @@ func (in *GroupInput) Validate() error {
 	in.PathName = strings.TrimSpace(in.PathName)
 	in.Aliases = strings.TrimSpace(in.Aliases)
 	in.Notes = strings.TrimSpace(in.Notes)
+	lang, err := NormalizeOptionalLanguage(in.Language)
+	if err != nil {
+		return err
+	}
+	in.Language = lang
 	switch {
 	case in.Name == "":
 		return errors.New("group name is required")
@@ -537,6 +576,7 @@ type Store interface {
 	ListMediaTypes(ctx context.Context) ([]MediaType, error)
 	CreateMediaType(ctx context.Context, in MediaTypeInput) (MediaType, error)
 	UpdateMediaType(ctx context.Context, id int64, in MediaTypeInput) (MediaType, error)
+	ReorderMediaTypes(ctx context.Context, ids []int64) ([]MediaType, error)
 	DeleteMediaType(ctx context.Context, id int64) error
 
 	ListGroups(ctx context.Context) ([]Group, error)

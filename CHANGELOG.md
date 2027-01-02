@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.0 - 2027-01-02
+
+- Media types in Settings can now be reordered by dragging rows (or using the ↑/↓ buttons), and a new Default checkbox pins a chosen media type to the top of the list and selects it automatically when adding new media.
+- Media types now support an optional separate path template for entries marked as Series / Folder, switching automatically when the Series / Folder checkbox is toggled and falling back to the file template when left blank.
+- Path templates now support `{date}` (`YYYY-MM-DD`, falling back to `YYYY`) and `{yymmdd}` (`YYMMDD`) tokens alongside existing tokens.
+- Adding or editing groups, artists, storage drives, and media types now opens in a popup modal (matching Add/Edit Media) instead of an inline form at the top of the page.
+- Dropdowns and pickers for media types (right after the pinned Default), groups, artists, and languages now remember recently selected items locally so frequently used choices appear first; changing media type order or Default in Settings resets the cached recent media types.
+- Catalog column sorting is now saved locally so your chosen sort order persists across page refreshes and tab switches (click a sorted column a third time to return to default order).
+
+## 0.7.0 - 2027-01-02
+
+- Groups and artists now support an optional 3-letter language setting; group members inherit their group's language automatically unless given an individual override, and changing one artist's language does not affect other members in the same group.
+- Adding a new media entry automatically fills its language (and `{language}` path segment) from the selected group or artist until manually edited, leaving previously created media entries untouched.
+- Selecting a group or changing the title/date/year on a new media entry now automatically adjusts Present Artists to the active lineup for that date without needing to click Sync (and fixes the member count shown in the auto-fill hint).
+- The catalog table no longer shows the `Suggested:` path line underneath entries that use a custom path.
+
 ## 0.6.0 - 2026-12-31
 
 - Replaced the accent hue slider with a paired light/dark hex palette, curated colour swatches, and a custom `#RRGGBB` colour picker in Appearance.

@@ -116,7 +116,14 @@ func (s *PGStore) ImportBackup(ctx context.Context, payload BackupPayload, sourc
 
 	// 2. Media Types
 	for _, mt := range payload.MediaTypes {
-		in := MediaTypeInput{Slug: mt.Slug, Label: mt.Label, PathTemplate: mt.PathTemplate, SortOrder: mt.SortOrder}
+		in := MediaTypeInput{
+			Slug:               mt.Slug,
+			Label:              mt.Label,
+			PathTemplate:       mt.PathTemplate,
+			FolderPathTemplate: mt.FolderPathTemplate,
+			SortOrder:          mt.SortOrder,
+			IsDefault:          mt.IsDefault,
+		}
 		if err := in.Validate(); err != nil {
 			res.MediaTypes.Invalid++
 			continue
@@ -129,10 +136,20 @@ func (s *PGStore) ImportBackup(ctx context.Context, payload BackupPayload, sourc
 			res.MediaTypes.Skipped++
 			continue
 		}
+		if in.IsDefault {
+			if _, err := tx.Exec(ctx, `UPDATE media_types SET is_default = false WHERE is_default`); err != nil {
+				return ImportResult{}, err
+			}
+		}
+		sortOrder := in.SortOrder
+		if sortOrder <= 0 {
+			sortOrder = 100
+		}
 		var id int64
 		if err := tx.QueryRow(ctx,
-			`INSERT INTO media_types (slug, label, path_template, sort_order) VALUES ($1, $2, $3, $4) RETURNING id`,
-			in.Slug, in.Label, in.PathTemplate, in.SortOrder,
+			`INSERT INTO media_types (slug, label, path_template, folder_path_template, sort_order, is_default)
+			 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+			in.Slug, in.Label, in.PathTemplate, in.FolderPathTemplate, sortOrder, in.IsDefault,
 		).Scan(&id); err != nil {
 			return ImportResult{}, err
 		}
@@ -147,12 +164,12 @@ func (s *PGStore) ImportBackup(ctx context.Context, payload BackupPayload, sourc
 	insertArtist := func(in ArtistInput, oldID int64) (int64, error) {
 		var id int64
 		if err := tx.QueryRow(ctx,
-			`INSERT INTO artists (name, aliases, photo_url, notes) VALUES ($1, $2, $3, $4) RETURNING id`,
-			in.Name, in.Aliases, in.PhotoURL, in.Notes,
+			`INSERT INTO artists (name, aliases, photo_url, language, notes) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+			in.Name, in.Aliases, in.PhotoURL, in.Language, in.Notes,
 		).Scan(&id); err != nil {
 			return 0, err
 		}
-		key := makeArtistKey(in.Name, in.Aliases, in.PhotoURL, in.Notes)
+		key := makeArtistKey(in.Name, in.Aliases, in.PhotoURL, in.Language, in.Notes)
 		artistByKey[key] = id
 		nameKey := strings.ToLower(in.Name)
 		if _, exists := artistByName[nameKey]; !exists {
@@ -184,12 +201,12 @@ func (s *PGStore) ImportBackup(ctx context.Context, payload BackupPayload, sourc
 	}
 
 	for _, a := range payload.Artists {
-		in := ArtistInput{Name: a.Name, Aliases: a.Aliases, PhotoURL: a.PhotoURL, Notes: a.Notes}
+		in := ArtistInput{Name: a.Name, Aliases: a.Aliases, PhotoURL: a.PhotoURL, Language: a.Language, Notes: a.Notes}
 		if err := in.Validate(); err != nil {
 			res.Artists.Invalid++
 			continue
 		}
-		key := makeArtistKey(in.Name, in.Aliases, in.PhotoURL, in.Notes)
+		key := makeArtistKey(in.Name, in.Aliases, in.PhotoURL, in.Language, in.Notes)
 		if mode == ImportModeMerge {
 			if existing, ok := artistByKey[key]; ok {
 				if a.ID > 0 {
@@ -206,8 +223,8 @@ func (s *PGStore) ImportBackup(ctx context.Context, payload BackupPayload, sourc
 	}
 
 	// 4. Groups
-	ensureGroup := func(name, pathName, aliases, debutDate, disbandDate, notes string, oldID int64) (int64, bool, error) {
-		in := GroupInput{Name: name, PathName: pathName, Aliases: aliases, DebutDate: debutDate, DisbandDate: disbandDate, Notes: notes}
+	ensureGroup := func(name, pathName, aliases, debutDate, disbandDate, language, notes string, oldID int64) (int64, bool, error) {
+		in := GroupInput{Name: name, PathName: pathName, Aliases: aliases, DebutDate: debutDate, DisbandDate: disbandDate, Language: language, Notes: notes}
 		if err := in.Validate(); err != nil {
 			return 0, false, err
 		}
@@ -220,8 +237,8 @@ func (s *PGStore) ImportBackup(ctx context.Context, payload BackupPayload, sourc
 		}
 		var id int64
 		if err := tx.QueryRow(ctx,
-			`INSERT INTO groups (name, path_name, aliases, debut_date, disband_date, notes) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-			in.Name, in.PathName, in.Aliases, in.DebutDate, in.DisbandDate, in.Notes,
+			`INSERT INTO groups (name, path_name, aliases, debut_date, disband_date, language, notes) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+			in.Name, in.PathName, in.Aliases, in.DebutDate, in.DisbandDate, in.Language, in.Notes,
 		).Scan(&id); err != nil {
 			return 0, false, err
 		}
@@ -233,7 +250,7 @@ func (s *PGStore) ImportBackup(ctx context.Context, payload BackupPayload, sourc
 	}
 
 	for _, g := range payload.Groups {
-		_, created, err := ensureGroup(g.Name, g.PathName, g.Aliases, g.DebutDate, g.DisbandDate, g.Notes, g.ID)
+		_, created, err := ensureGroup(g.Name, g.PathName, g.Aliases, g.DebutDate, g.DisbandDate, g.Language, g.Notes, g.ID)
 		if err != nil {
 			res.Groups.Invalid++
 			continue
@@ -364,7 +381,7 @@ func (s *PGStore) ImportBackup(ctx context.Context, payload BackupPayload, sourc
 			gid := int64(0)
 			if strings.TrimSpace(gref.Name) != "" {
 				var created bool
-				gid, created, err = ensureGroup(gref.Name, "", "", "", "", "", gref.ID)
+				gid, created, err = ensureGroup(gref.Name, "", "", "", "", "", "", gref.ID)
 				if err != nil {
 					continue
 				}
@@ -481,20 +498,22 @@ type artistKey struct {
 	name     string
 	aliases  string
 	photoURL string
+	language string
 	notes    string
 }
 
-func makeArtistKey(name, aliases, photoURL, notes string) artistKey {
+func makeArtistKey(name, aliases, photoURL, language, notes string) artistKey {
 	return artistKey{
 		name:     strings.ToLower(strings.TrimSpace(name)),
 		aliases:  strings.ToLower(strings.TrimSpace(aliases)),
 		photoURL: strings.TrimSpace(photoURL),
+		language: strings.ToLower(strings.TrimSpace(language)),
 		notes:    strings.ToLower(strings.TrimSpace(notes)),
 	}
 }
 
 func loadArtistMaps(ctx context.Context, tx pgx.Tx) (map[artistKey]int64, map[string]int64, error) {
-	rows, err := tx.Query(ctx, `SELECT id, name, aliases, photo_url, notes FROM artists ORDER BY id`)
+	rows, err := tx.Query(ctx, `SELECT id, name, aliases, photo_url, language, notes FROM artists ORDER BY id`)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -503,11 +522,11 @@ func loadArtistMaps(ctx context.Context, tx pgx.Tx) (map[artistKey]int64, map[st
 	byName := map[string]int64{}
 	for rows.Next() {
 		var id int64
-		var name, aliases, photoURL, notes string
-		if err := rows.Scan(&id, &name, &aliases, &photoURL, &notes); err != nil {
+		var name, aliases, photoURL, language, notes string
+		if err := rows.Scan(&id, &name, &aliases, &photoURL, &language, &notes); err != nil {
 			return nil, nil, err
 		}
-		key := makeArtistKey(name, aliases, photoURL, notes)
+		key := makeArtistKey(name, aliases, photoURL, language, notes)
 		if _, ok := byKey[key]; !ok {
 			byKey[key] = id
 		}

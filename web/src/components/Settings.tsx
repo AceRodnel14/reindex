@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react'
 
 import {
   createDrive,
@@ -8,6 +8,7 @@ import {
   EXPORT_CSV_URL,
   EXPORT_JSON_URL,
   importBackupJson,
+  reorderMediaTypes,
   updateDrive,
   updateMediaType,
   type Bootstrap,
@@ -16,8 +17,9 @@ import {
   type ImportResult,
   type MediaType,
 } from '../api'
-import { suggestPath } from '../archival'
-import { ConfirmDialog, ErrorNote, useAction } from './ui'
+import { reorderMediaTypeIds, suggestPath } from '../archival'
+import { clearRecentMediaTypes } from '../recent'
+import { ConfirmDialog, ErrorNote, Modal, useAction } from './ui'
 
 type Props = {
   bootstrap: Bootstrap
@@ -174,13 +176,19 @@ function BackupRestoreSection({ onRefresh }: { onRefresh: () => void }) {
   )
 }
 
-function DrivesSection({ drives, onRefresh }: { drives: Drive[]; onRefresh: () => void }) {
-  const [name, setName] = useState('')
-  const [rootPath, setRootPath] = useState('')
-  const [notes, setNotes] = useState('')
-  const [editing, setEditing] = useState<Drive | null>(null)
-  const [deleteTarget, setDeleteTarget] = useState<Drive | null>(null)
-  const { busy, error, setError, run } = useAction()
+function DriveForm({
+  editing,
+  onCancel,
+  onSaved,
+}: {
+  editing: Drive | null
+  onCancel: () => void
+  onSaved: () => void
+}) {
+  const [name, setName] = useState(editing?.name ?? '')
+  const [rootPath, setRootPath] = useState(editing?.rootPath ?? '')
+  const [notes, setNotes] = useState(editing?.notes ?? '')
+  const { busy, error, run } = useAction()
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -189,14 +197,40 @@ function DrivesSection({ drives, onRefresh }: { drives: Drive[]; onRefresh: () =
       else await createDrive({ name, rootPath, notes })
       return true
     })
-    if (ok) {
-      setName('')
-      setRootPath('')
-      setNotes('')
-      setEditing(null)
-      onRefresh()
-    }
+    if (ok) onSaved()
   }
+
+  return (
+    <form className="stack" onSubmit={(e) => void submit(e)}>
+      {error && <ErrorNote error={error} />}
+      <div className="grid2">
+        <label className="field">
+          <span className="field-label">Drive Label</span>
+          <input className="input" placeholder="e.g. Archive-01 or HDD-4TB" value={name} onChange={(e) => setName(e.target.value)} required autoFocus />
+        </label>
+        <label className="field">
+          <span className="field-label">Path Prefix Override (optional)</span>
+          <input className="input mono" placeholder="e.g. D: or /archive/hdd1" value={rootPath} onChange={(e) => setRootPath(e.target.value)} />
+        </label>
+      </div>
+      <label className="field">
+        <span className="field-label">Notes (optional)</span>
+        <input className="input" placeholder="Label, capacity, location..." value={notes} onChange={(e) => setNotes(e.target.value)} />
+      </label>
+      <div className="row end">
+        <button type="button" className="btn" onClick={onCancel} disabled={busy}>Cancel</button>
+        <button type="submit" className="btn primary" disabled={busy || !name.trim()}>
+          {busy ? 'Saving...' : editing ? 'Save changes' : 'Add Drive'}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+function DrivesSection({ drives, onRefresh }: { drives: Drive[]; onRefresh: () => void }) {
+  const [driveModal, setDriveModal] = useState<{ mode: 'add' } | { mode: 'edit'; drive: Drive } | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<Drive | null>(null)
+  const { busy, error, run } = useAction()
 
   async function toggleDefault(d: Drive) {
     const ok = await run(async () => {
@@ -208,33 +242,16 @@ function DrivesSection({ drives, onRefresh }: { drives: Drive[]; onRefresh: () =
 
   return (
     <div className="card stack-sm">
-      <h2>Storage Drives (optional)</h2>
+      <div className="row between">
+        <h2>Storage Drives (optional)</h2>
+        <button type="button" className="btn primary small" onClick={() => setDriveModal({ mode: 'add' })}>
+          + Add Drive
+        </button>
+      </div>
       <p className="muted">Configure external drives or NAS volumes so suggested paths include your drive prefix and you can filter by drive.</p>
       {error && <ErrorNote error={error} />}
-      <form className="grid3" onSubmit={(e) => void submit(e)}>
-        <label className="field">
-          <span className="field-label">Drive Label</span>
-          <input className="input" placeholder="e.g. Archive-01 or HDD-4TB" value={name} onChange={(e) => setName(e.target.value)} required />
-        </label>
-        <label className="field">
-          <span className="field-label">Path Prefix Override (optional)</span>
-          <input className="input mono" placeholder="e.g. D: or /archive/hdd1" value={rootPath} onChange={(e) => setRootPath(e.target.value)} />
-        </label>
-        <label className="field">
-          <span className="field-label">Notes (optional)</span>
-          <input className="input" placeholder="Label, capacity, location..." value={notes} onChange={(e) => setNotes(e.target.value)} />
-        </label>
-        <div className="row end span-all">
-          {editing && (
-            <button type="button" className="btn small" onClick={() => { setEditing(null); setName(''); setRootPath(''); setNotes('') }}>Cancel</button>
-          )}
-          <button type="submit" className="btn primary small" disabled={busy || !name.trim()}>
-            {editing ? 'Update Drive' : '+ Add Drive'}
-          </button>
-        </div>
-      </form>
 
-      {drives.length > 0 && (
+      {drives.length > 0 ? (
         <table className="table">
           <thead>
             <tr>
@@ -262,7 +279,7 @@ function DrivesSection({ drives, onRefresh }: { drives: Drive[]; onRefresh: () =
                 <td data-label="Notes">{d.notes || <span className="muted">—</span>}</td>
                 <td>
                   <div className="actions">
-                    <button type="button" className="btn small" onClick={() => { setEditing(d); setName(d.name); setRootPath(d.rootPath); setNotes(d.notes); setError(null) }}>Edit</button>
+                    <button type="button" className="btn small" onClick={() => setDriveModal({ mode: 'edit', drive: d })}>Edit</button>
                     <button type="button" className="btn small danger" onClick={() => setDeleteTarget(d)}>Delete</button>
                   </div>
                 </td>
@@ -270,6 +287,25 @@ function DrivesSection({ drives, onRefresh }: { drives: Drive[]; onRefresh: () =
             ))}
           </tbody>
         </table>
+      ) : (
+        <span className="hint">No storage drives configured yet.</span>
+      )}
+
+      {driveModal && (
+        <Modal
+          title={driveModal.mode === 'edit' ? `Edit Drive: ${driveModal.drive.name}` : 'Add Storage Drive'}
+          wide
+          onClose={() => setDriveModal(null)}
+        >
+          <DriveForm
+            editing={driveModal.mode === 'edit' ? driveModal.drive : null}
+            onCancel={() => setDriveModal(null)}
+            onSaved={() => {
+              setDriveModal(null)
+              onRefresh()
+            }}
+          />
+        </Modal>
       )}
 
       {deleteTarget && (
@@ -288,122 +324,339 @@ function DrivesSection({ drives, onRefresh }: { drives: Drive[]; onRefresh: () =
   )
 }
 
-function MediaTypesSection({ mediaTypes, sampleDrive, onRefresh }: { mediaTypes: MediaType[]; sampleDrive?: Drive; onRefresh: () => void }) {
-  const [label, setLabel] = useState('')
-  const [slug, setSlug] = useState('')
-  const [pathTemplate, setPathTemplate] = useState('{drive}/{media_type}/{group_or_artist}/{year}/')
-  const [sortOrder, setSortOrder] = useState('100')
-  const [editing, setEditing] = useState<MediaType | null>(null)
-  const [deleteTarget, setDeleteTarget] = useState<MediaType | null>(null)
-  const { busy, error, setError, run } = useAction()
+function MediaTypeForm({
+  editing,
+  sampleDrive,
+  onCancel,
+  onSaved,
+}: {
+  editing: MediaType | null
+  sampleDrive?: Drive
+  onCancel: () => void
+  onSaved: () => void
+}) {
+  const [label, setLabel] = useState(editing?.label ?? '')
+  const [slug, setSlug] = useState(editing?.slug ?? '')
+  const [pathTemplate, setPathTemplate] = useState(editing?.pathTemplate ?? '{drive}/{media_type}/{group_or_artist}/{year}/')
+  const [folderPathTemplate, setFolderPathTemplate] = useState(editing?.folderPathTemplate ?? '')
+  const { busy, error, run } = useAction()
 
-  const preview = suggestPath({
-    mediaType: { id: 0, slug: slug.trim() || 'sample', label, pathTemplate, sortOrder: 100, createdAt: '' },
+  const sampleMediaType: MediaType = {
+    id: 0,
+    slug: slug.trim() || 'sample',
+    label,
+    pathTemplate,
+    folderPathTemplate,
+    sortOrder: 0,
+    isDefault: false,
+    createdAt: '',
+  }
+  const sampleArgs = {
+    mediaType: sampleMediaType,
     drive: sampleDrive ?? { id: 0, name: 'Drive1', rootPath: '', notes: '', isDefault: false, createdAt: '' },
-    groups: [{ id: 1, name: 'TWICE', pathName: '', aliases: '', debutDate: '', disbandDate: '', notes: '', memberships: [], createdAt: '' }],
+    groups: [{ id: 1, name: 'TWICE', pathName: '', aliases: '', debutDate: '', disbandDate: '', language: '', notes: '', memberships: [], createdAt: '' }],
     primaryGroupId: 1,
     artists: [{ id: 1, name: 'Nayeon' }],
+    mediaDate: '2024-05-14',
     year: 2024,
     language: 'kor',
-  })
+  }
+  const filePreview = suggestPath({ ...sampleArgs, isFolder: false })
+  const folderPreview = suggestPath({ ...sampleArgs, isFolder: true })
 
   async function submit(e: FormEvent) {
     e.preventDefault()
-    const orderNum = Number(sortOrder) || 100
     const ok = await run(async () => {
-      if (editing) await updateMediaType(editing.id, { slug, label, pathTemplate, sortOrder: orderNum })
-      else await createMediaType({ slug, label, pathTemplate, sortOrder: orderNum })
+      if (editing) {
+        await updateMediaType(editing.id, {
+          slug,
+          label,
+          pathTemplate,
+          folderPathTemplate,
+          sortOrder: editing.sortOrder,
+          isDefault: editing.isDefault,
+        })
+      } else {
+        await createMediaType({
+          slug,
+          label,
+          pathTemplate,
+          folderPathTemplate,
+          sortOrder: 0,
+        })
+      }
+      return true
+    })
+    if (ok) onSaved()
+  }
+
+  return (
+    <form className="stack" onSubmit={(e) => void submit(e)}>
+      <p className="muted small-meta">
+        Tokens: <code>{'{drive}'}</code>, <code>{'{media_type}'}</code>, <code>{'{language}'}</code>, <code>{'{group}'}</code>, <code>{'{group_or_artist}'}</code>, <code>{'{artist}'}</code>, <code>{'{year}'}</code>, <code>{'{date}'}</code>, <code>{'{yymmdd}'}</code>.
+      </p>
+      {error && <ErrorNote error={error} />}
+      <div className="grid2">
+        <label className="field">
+          <span className="field-label">Label</span>
+          <input
+            className="input"
+            placeholder="e.g. Fancam"
+            value={label}
+            onChange={(e) => {
+              setLabel(e.target.value)
+              if (!editing && !slug) setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''))
+            }}
+            required
+            autoFocus
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">Folder Slug</span>
+          <input className="input mono" placeholder="e.g. fancam" value={slug} onChange={(e) => setSlug(e.target.value)} required />
+        </label>
+      </div>
+      <label className="field">
+        <span className="field-label">File Path Template</span>
+        <input className="input mono" value={pathTemplate} onChange={(e) => setPathTemplate(e.target.value)} required />
+        <span className="hint">Preview (file): <code className="mono-path">{filePreview}</code></span>
+      </label>
+      <label className="field">
+        <span className="field-label">Series / Folder Path Template (optional — used when &ldquo;Series / Folder&rdquo; is checked)</span>
+        <input
+          className="input mono"
+          placeholder="Blank = same as file template (e.g. {drive}/{media_type}/{date}/)"
+          value={folderPathTemplate}
+          onChange={(e) => setFolderPathTemplate(e.target.value)}
+        />
+        <span className="hint">
+          Preview (folder): <code className="mono-path">{folderPreview}</code>
+          {!folderPathTemplate.trim() && ' (uses file template)'}
+        </span>
+      </label>
+      <div className="row end">
+        <button type="button" className="btn" onClick={onCancel} disabled={busy}>Cancel</button>
+        <button type="submit" className="btn primary" disabled={busy || !label.trim() || !slug.trim()}>
+          {busy ? 'Saving...' : editing ? 'Save changes' : 'Add Media Type'}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+function MediaTypesSection({ mediaTypes, sampleDrive, onRefresh }: { mediaTypes: MediaType[]; sampleDrive?: Drive; onRefresh: () => void }) {
+  const [typeModal, setTypeModal] = useState<{ mode: 'add' } | { mode: 'edit'; mediaType: MediaType } | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<MediaType | null>(null)
+  const [draggedId, setDraggedId] = useState<number | null>(null)
+  const [dragOverId, setDragOverId] = useState<number | null>(null)
+  const [pendingOrder, setPendingOrder] = useState<{ base: MediaType[]; items: MediaType[] } | null>(null)
+  const { busy, error, run } = useAction()
+
+  const displayTypes = pendingOrder && pendingOrder.base === mediaTypes ? pendingOrder.items : mediaTypes
+
+  async function toggleDefault(mt: MediaType) {
+    const ok = await run(async () => {
+      await updateMediaType(mt.id, {
+        slug: mt.slug,
+        label: mt.label,
+        pathTemplate: mt.pathTemplate,
+        folderPathTemplate: mt.folderPathTemplate,
+        sortOrder: mt.sortOrder,
+        isDefault: !mt.isDefault,
+      })
       return true
     })
     if (ok) {
-      setLabel('')
-      setSlug('')
-      setPathTemplate('{drive}/{media_type}/{group_or_artist}/{year}/')
-      setSortOrder('100')
-      setEditing(null)
+      clearRecentMediaTypes()
+      setPendingOrder(null)
       onRefresh()
+    }
+  }
+
+  async function commitOrder(nextIds: number[]) {
+    const byId = new Map(displayTypes.map((mt) => [mt.id, mt]))
+    const optimistic = nextIds.map((id) => byId.get(id)).filter((mt): mt is MediaType => Boolean(mt))
+    setPendingOrder({ base: mediaTypes, items: optimistic })
+    const ok = await run(async () => {
+      await reorderMediaTypes(nextIds)
+      return true
+    })
+    if (ok) {
+      clearRecentMediaTypes()
+      onRefresh()
+    } else {
+      setPendingOrder(null)
+    }
+  }
+
+  function handleDragStart(e: DragEvent<HTMLTableRowElement>, mt: MediaType) {
+    if (busy || mt.isDefault) return
+    setDraggedId(mt.id)
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', String(mt.id))
+  }
+
+  function handleDragOver(e: DragEvent<HTMLTableRowElement>, targetId: number) {
+    if (draggedId === null || draggedId === targetId) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'move'
+    if (dragOverId !== targetId) setDragOverId(targetId)
+  }
+
+  function handleDrop(e: DragEvent<HTMLTableRowElement>, targetId: number) {
+    e.preventDefault()
+    const sourceId = draggedId ?? Number(e.dataTransfer.getData('text/plain'))
+    setDraggedId(null)
+    setDragOverId(null)
+    if (!sourceId) return
+    const nextIds = reorderMediaTypeIds(displayTypes, sourceId, targetId)
+    if (nextIds) {
+      void commitOrder(nextIds)
+    }
+  }
+
+  function moveBy(mt: MediaType, delta: -1 | 1) {
+    const idx = displayTypes.findIndex((x) => x.id === mt.id)
+    const target = displayTypes[idx + delta]
+    if (!target) return
+    const nextIds = reorderMediaTypeIds(displayTypes, mt.id, target.id)
+    if (nextIds) {
+      void commitOrder(nextIds)
     }
   }
 
   return (
     <div className="card stack-sm">
-      <h2>Media Types &amp; Path Templates</h2>
+      <div className="row between">
+        <h2>Media Types &amp; Path Templates</h2>
+        <button type="button" className="btn primary small" onClick={() => setTypeModal({ mode: 'add' })}>
+          + Add Media Type
+        </button>
+      </div>
       <p className="muted">
-        Supported template tokens: <code>{'{drive}'}</code>, <code>{'{media_type}'}</code>, <code>{'{language}'}</code>, <code>{'{group}'}</code>, <code>{'{group_or_artist}'}</code>, <code>{'{artist}'}</code>, <code>{'{year}'}</code>.
+        Drag rows (or use ↑/↓) to set the base dropdown order (updating order resets cached recent media types). The Default type always stays first and is pre-selected when adding media.
       </p>
       {error && <ErrorNote error={error} />}
-      <form className="stack-sm" onSubmit={(e) => void submit(e)}>
-        <div className="grid3">
-          <label className="field">
-            <span className="field-label">Label</span>
-            <input
-              className="input"
-              placeholder="e.g. Fancam"
-              value={label}
-              onChange={(e) => {
-                setLabel(e.target.value)
-                if (!editing && !slug) setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''))
-              }}
-              required
-            />
-          </label>
-          <label className="field">
-            <span className="field-label">Folder Slug</span>
-            <input className="input mono" placeholder="e.g. fancam" value={slug} onChange={(e) => setSlug(e.target.value)} required />
-          </label>
-          <label className="field">
-            <span className="field-label">Sort Order</span>
-            <input className="input mono" inputMode="numeric" value={sortOrder} onChange={(e) => setSortOrder(e.target.value)} />
-          </label>
-        </div>
-        <label className="field">
-          <span className="field-label">Path Template</span>
-          <input className="input mono" value={pathTemplate} onChange={(e) => setPathTemplate(e.target.value)} required />
-          <span className="hint">Preview: <code className="mono-path">{preview}</code></span>
-        </label>
-        <div className="row end">
-          {editing && (
-            <button type="button" className="btn small" onClick={() => { setEditing(null); setLabel(''); setSlug(''); setPathTemplate('{drive}/{media_type}/{group_or_artist}/{year}/'); setSortOrder('100') }}>
-              Cancel
-            </button>
-          )}
-          <button type="submit" className="btn primary small" disabled={busy || !label.trim() || !slug.trim()}>
-            {editing ? 'Update Media Type' : '+ Add Media Type'}
-          </button>
-        </div>
-      </form>
 
       <table className="table">
         <thead>
           <tr>
+            <th>Order</th>
+            <th>Default</th>
             <th>Label / Slug</th>
-            <th>Path Template</th>
+            <th>Path Templates</th>
             <th><span className="sr-only">Actions</span></th>
           </tr>
         </thead>
         <tbody>
-          {mediaTypes.map((mt) => (
-            <tr key={mt.id}>
-              <td data-label="Label">
-                <strong>{mt.label}</strong> <span className="badge muted-pill mono-path">{mt.slug}</span>
-              </td>
-              <td data-label="Path Template" className="mono-path">{mt.pathTemplate}</td>
-              <td>
-                <div className="actions">
-                  <button
-                    type="button"
-                    className="btn small"
-                    onClick={() => { setEditing(mt); setLabel(mt.label); setSlug(mt.slug); setPathTemplate(mt.pathTemplate); setSortOrder(String(mt.sortOrder)); setError(null) }}
-                  >
-                    Edit
-                  </button>
-                  <button type="button" className="btn small danger" onClick={() => setDeleteTarget(mt)}>Delete</button>
-                </div>
-              </td>
-            </tr>
-          ))}
+          {displayTypes.map((mt, idx) => {
+            const minDraggableIdx = displayTypes[0]?.isDefault ? 1 : 0
+            const canMoveUp = !mt.isDefault && idx > minDraggableIdx
+            const canMoveDown = !mt.isDefault && idx < displayTypes.length - 1
+            const rowClasses = [
+              'drag-row',
+              draggedId === mt.id ? 'dragging' : '',
+              dragOverId === mt.id ? 'drag-over' : '',
+            ].filter(Boolean).join(' ')
+            return (
+              <tr
+                key={mt.id}
+                className={rowClasses}
+                draggable={!busy && !mt.isDefault}
+                onDragStart={(e) => handleDragStart(e, mt)}
+                onDragOver={(e) => handleDragOver(e, mt.id)}
+                onDragLeave={() => { if (dragOverId === mt.id) setDragOverId(null) }}
+                onDrop={(e) => handleDrop(e, mt.id)}
+                onDragEnd={() => { setDraggedId(null); setDragOverId(null) }}
+              >
+                <td data-label="Order">
+                  <div className="drag-cell">
+                    {mt.isDefault ? (
+                      <span className="badge muted-pill" title="Default media type always stays first">First</span>
+                    ) : (
+                      <>
+                        <span className="drag-handle" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
+                        <button
+                          type="button"
+                          className="order-btn"
+                          disabled={busy || !canMoveUp}
+                          aria-label={`Move ${mt.label} up`}
+                          onClick={() => moveBy(mt, -1)}
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          className="order-btn"
+                          disabled={busy || !canMoveDown}
+                          aria-label={`Move ${mt.label} down`}
+                          onClick={() => moveBy(mt, 1)}
+                        >
+                          ↓
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </td>
+                <td data-label="Default">
+                  <input
+                    type="checkbox"
+                    checked={mt.isDefault}
+                    disabled={busy}
+                    aria-label={`Set ${mt.label} as default media type`}
+                    onChange={() => void toggleDefault(mt)}
+                  />
+                </td>
+                <td data-label="Label">
+                  <div><strong>{mt.label}</strong></div>
+                  <div className="chips sub-line">
+                    <span className="badge muted-pill mono-path">{mt.slug}</span>
+                    {mt.isDefault && <span className="badge">Default</span>}
+                  </div>
+                </td>
+                <td data-label="Path Templates">
+                  <div className="mono-path">{mt.pathTemplate}</div>
+                  {mt.folderPathTemplate && (
+                    <div className="sub-line">
+                      Folder: <span className="mono-path">{mt.folderPathTemplate}</span>
+                    </div>
+                  )}
+                </td>
+                <td>
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="btn small"
+                      onClick={() => setTypeModal({ mode: 'edit', mediaType: mt })}
+                    >
+                      Edit
+                    </button>
+                    <button type="button" className="btn small danger" onClick={() => setDeleteTarget(mt)}>Delete</button>
+                  </div>
+                </td>
+              </tr>
+            )
+          })}
         </tbody>
       </table>
+
+      {typeModal && (
+        <Modal
+          title={typeModal.mode === 'edit' ? `Edit Media Type: ${typeModal.mediaType.label}` : 'Add Media Type'}
+          wide
+          onClose={() => setTypeModal(null)}
+        >
+          <MediaTypeForm
+            editing={typeModal.mode === 'edit' ? typeModal.mediaType : null}
+            sampleDrive={sampleDrive}
+            onCancel={() => setTypeModal(null)}
+            onSaved={() => {
+              setTypeModal(null)
+              onRefresh()
+            }}
+          />
+        </Modal>
+      )}
 
       {deleteTarget && (
         <ConfirmDialog

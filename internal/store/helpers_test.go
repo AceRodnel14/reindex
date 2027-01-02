@@ -98,15 +98,16 @@ func TestMembershipActiveFor(t *testing.T) {
 
 func TestSuggestPath(t *testing.T) {
 	cases := []struct {
-		name     string
-		tmpl     string
-		drive    string
-		mtype    string
-		language string
-		group    string
-		artist   string
-		year     *int
-		want     string
+		name      string
+		tmpl      string
+		drive     string
+		mtype     string
+		language  string
+		group     string
+		artist    string
+		mediaDate string
+		year      *int
+		want      string
 	}{
 		{
 			name:  "group media with drive and year",
@@ -150,9 +151,27 @@ func TestSuggestPath(t *testing.T) {
 			drive: "HDD-2", mtype: "uncategorized", year: nil,
 			want: "HDD-2/uncategorized/",
 		},
+		{
+			name:  "folder template with exact date token",
+			tmpl:  "{drive}/{media_type}/{date}/",
+			drive: "s3://example-bucket/", mtype: "music_programs", mediaDate: "2024-05-14", year: intPtr(2024),
+			want: "s3://example-bucket/music_programs/2024-05-14/",
+		},
+		{
+			name:  "date token falls back to year when exact date is empty",
+			tmpl:  "{drive}/{media_type}/{date}/",
+			drive: "s3://example-bucket/", mtype: "music_programs", mediaDate: "", year: intPtr(2024),
+			want: "s3://example-bucket/music_programs/2024/",
+		},
+		{
+			name:  "yymmdd token expands exact date",
+			tmpl:  "{drive}/{media_type}/{yymmdd}/",
+			drive: "s3://example-bucket/", mtype: "music_programs", mediaDate: "2024-05-14", year: intPtr(2024),
+			want: "s3://example-bucket/music_programs/240514/",
+		},
 	}
 	for _, tc := range cases {
-		if got := SuggestPath(tc.tmpl, tc.drive, tc.mtype, tc.language, tc.group, tc.artist, tc.year); got != tc.want {
+		if got := SuggestPath(tc.tmpl, tc.drive, tc.mtype, tc.language, tc.group, tc.artist, tc.mediaDate, tc.year); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
 	}
@@ -246,5 +265,60 @@ func TestMediaInputValidateLanguage(t *testing.T) {
 	in3 := MediaInput{Title: "Clip.mp4", MediaTypeID: 1, Language: "korean"}
 	if err := in3.Validate(); err == nil {
 		t.Fatal("expected error for invalid language 'korean'")
+	}
+}
+
+func TestNormalizeOptionalLanguage(t *testing.T) {
+	cases := []struct {
+		name    string
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{"empty stays empty", "", "", false},
+		{"whitespace stays empty", "   ", "", false},
+		{"uppercase KOR normalized", "  KOR ", "kor", false},
+		{"explicit int allowed", "int", "int", false},
+		{"reject two letters", "ko", "", true},
+		{"reject digits", "123", "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := NormalizeOptionalLanguage(tc.in)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("NormalizeOptionalLanguage(%q) err=%v wantErr=%v", tc.in, err, tc.wantErr)
+			}
+			if got != tc.want {
+				t.Fatalf("NormalizeOptionalLanguage(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGroupAndArtistInputValidateLanguage(t *testing.T) {
+	g1 := GroupInput{Name: "ITZY"}
+	if err := g1.Validate(); err != nil || g1.Language != "" {
+		t.Fatalf("blank group language: err=%v lang=%q", err, g1.Language)
+	}
+	g2 := GroupInput{Name: "ITZY", Language: "KOR"}
+	if err := g2.Validate(); err != nil || g2.Language != "kor" {
+		t.Fatalf("KOR group language: err=%v lang=%q", err, g2.Language)
+	}
+	g3 := GroupInput{Name: "ITZY", Language: "kr"}
+	if err := g3.Validate(); err == nil {
+		t.Fatal("expected error for invalid group language 'kr'")
+	}
+
+	a1 := ArtistInput{Name: "Lia"}
+	if err := a1.Validate(); err != nil || a1.Language != "" {
+		t.Fatalf("blank artist language: err=%v lang=%q", err, a1.Language)
+	}
+	a2 := ArtistInput{Name: "Lia", Language: "ENG"}
+	if err := a2.Validate(); err != nil || a2.Language != "eng" {
+		t.Fatalf("ENG artist language: err=%v lang=%q", err, a2.Language)
+	}
+	a3 := ArtistInput{Name: "Lia", Language: "english"}
+	if err := a3.Validate(); err == nil {
+		t.Fatal("expected error for invalid artist language 'english'")
 	}
 }

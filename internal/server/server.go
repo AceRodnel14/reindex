@@ -79,6 +79,8 @@ func New(cfg Config, st store.Store, static fs.FS) (*Server, error) {
 	mux.HandleFunc("GET /api/media-types", prot(s.handleListMediaTypes))
 	mux.HandleFunc("POST /api/media-types", prot(s.handleCreateMediaType))
 	mux.HandleFunc("/api/media-types", methodNotAllowed("GET, POST"))
+	mux.HandleFunc("PUT /api/media-types-order", prot(s.handleReorderMediaTypes))
+	mux.HandleFunc("/api/media-types-order", methodNotAllowed(http.MethodPut))
 	mux.HandleFunc("PUT /api/media-types/{id}", prot(s.handleUpdateMediaType))
 	mux.HandleFunc("DELETE /api/media-types/{id}", prot(s.handleDeleteMediaType))
 	mux.HandleFunc("/api/media-types/{id}", methodNotAllowed("PUT, DELETE"))

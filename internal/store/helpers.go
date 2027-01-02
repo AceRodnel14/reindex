@@ -241,8 +241,8 @@ func isURLScheme(s string) bool {
 }
 
 // SuggestPath expands a media type's path template using available metadata.
-// Supported tokens: {drive}, {media_type}, {language}, {group}, {group_or_artist}, {artist}, {year}.
-func SuggestPath(tmpl, driveSeg, mediaTypeSlug, language, groupSeg, artistSeg string, year *int) string {
+// Supported tokens: {drive}, {media_type}, {language}, {group}, {group_or_artist}, {artist}, {year}, {date}, {yymmdd}.
+func SuggestPath(tmpl, driveSeg, mediaTypeSlug, language, groupSeg, artistSeg, mediaDate string, year *int) string {
 	groupOrArtist := groupSeg
 	if groupOrArtist == "" {
 		groupOrArtist = artistSeg
@@ -255,6 +255,15 @@ func SuggestPath(tmpl, driveSeg, mediaTypeSlug, language, groupSeg, artistSeg st
 	if year != nil && *year > 0 {
 		yearStr = strconv.Itoa(*year)
 	}
+	cleanDate := strings.TrimSpace(mediaDate)
+	dateSeg := cleanDate
+	if dateSeg == "" {
+		dateSeg = yearStr
+	}
+	yymmddSeg := ""
+	if len(cleanDate) == 10 && cleanDate[4] == '-' && cleanDate[7] == '-' {
+		yymmddSeg = cleanDate[2:4] + cleanDate[5:7] + cleanDate[8:10]
+	}
 	cleanDrive := strings.TrimSpace(strings.ReplaceAll(driveSeg, "\\", "/"))
 	wantLeadingSlash := strings.HasPrefix(strings.TrimSpace(tmpl), "/") ||
 		(strings.HasPrefix(strings.TrimSpace(tmpl), "{drive}") && strings.HasPrefix(cleanDrive, "/"))
@@ -266,6 +275,8 @@ func SuggestPath(tmpl, driveSeg, mediaTypeSlug, language, groupSeg, artistSeg st
 		"{group_or_artist}", strings.TrimSpace(groupOrArtist),
 		"{artist}", strings.TrimSpace(artistSeg),
 		"{year}", yearStr,
+		"{date}", dateSeg,
+		"{yymmdd}", yymmddSeg,
 	)
 	out := CleanPath(r.Replace(tmpl))
 	if !wantLeadingSlash {

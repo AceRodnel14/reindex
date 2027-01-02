@@ -24,22 +24,32 @@ export type MediaType = {
   slug: string
   label: string
   pathTemplate: string
+  folderPathTemplate: string
   sortOrder: number
+  isDefault: boolean
   createdAt: string
 }
 
-export type MediaTypeInput = { slug: string; label: string; pathTemplate: string; sortOrder: number }
+export type MediaTypeInput = {
+  slug: string
+  label: string
+  pathTemplate: string
+  folderPathTemplate: string
+  sortOrder: number
+  isDefault?: boolean
+}
 
 export type Artist = {
   id: number
   name: string
   aliases: string
   photoUrl: string
+  language: string
   notes: string
   createdAt: string
 }
 
-export type ArtistInput = { name: string; aliases: string; photoUrl: string; notes: string }
+export type ArtistInput = { name: string; aliases: string; photoUrl: string; language: string; notes: string }
 
 export type Membership = {
   id: number
@@ -61,6 +71,7 @@ export type Group = {
   aliases: string
   debutDate: string
   disbandDate: string
+  language: string
   notes: string
   memberships: Membership[]
   createdAt: string
@@ -72,6 +83,7 @@ export type GroupInput = {
   aliases: string
   debutDate: string
   disbandDate: string
+  language: string
   notes: string
 }
 
@@ -234,6 +246,8 @@ export const createMediaType = (input: MediaTypeInput) =>
   req<MediaType>('/api/media-types', { method: 'POST', body: JSON.stringify(input) })
 export const updateMediaType = (id: number, input: MediaTypeInput) =>
   req<MediaType>(`/api/media-types/${id}`, { method: 'PUT', body: JSON.stringify(input) })
+export const reorderMediaTypes = (ids: number[]) =>
+  req<MediaType[]>('/api/media-types-order', { method: 'PUT', body: JSON.stringify({ ids }) })
 export const deleteMediaType = (id: number) =>
   req<void>(`/api/media-types/${id}`, { method: 'DELETE' })
 

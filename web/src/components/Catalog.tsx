@@ -14,9 +14,21 @@ import {
   type MediaFilter,
   type MediaInput,
   type SortBy,
-  type SortOrder,
 } from '../api'
 import { artistOptionLabel, buildGroupsByArtist, findDuplicateArtistNames } from '../artist'
+import {
+  loadCatalogSort,
+  loadRecentCache,
+  nextCatalogSort,
+  orderByRecentIds,
+  orderByRecentStrings,
+  orderMediaTypesWithRecent,
+  recordRecentArtists,
+  recordRecentGroups,
+  recordRecentLanguage,
+  recordRecentMediaType,
+  saveCatalogSort,
+} from '../recent'
 import { MediaForm } from './MediaForm'
 import { ConfirmDialog, CopyButton, ErrorNote, Modal, Spinner, errMsg } from './ui'
 
@@ -42,8 +54,8 @@ export function Catalog({ bootstrap, initialArtistId = '', onRefreshBootstrap, o
   const [year, setYear] = useState('')
   const [duplicatesOnly, setDuplicatesOnly] = useState(false)
   const [pathDiffers, setPathDiffers] = useState(false)
-  const [sortBy, setSortBy] = useState<SortBy>('')
-  const [order, setOrder] = useState<SortOrder>('asc')
+  const [catalogSort, setCatalogSort] = useState(() => loadCatalogSort())
+  const { sortBy, order } = catalogSort
   const [token, setToken] = useState(0)
 
   const [modalMode, setModalMode] = useState<'closed' | 'add' | 'edit'>('closed')
@@ -51,8 +63,26 @@ export function Catalog({ bootstrap, initialArtistId = '', onRefreshBootstrap, o
   const [formBusy, setFormBusy] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<Media | null>(null)
+  const [recent, setRecent] = useState(() => loadRecentCache())
 
   const reload = useCallback(() => setToken((t) => t + 1), [])
+
+  const orderedMediaTypes = useMemo(
+    () => orderMediaTypesWithRecent(bootstrap.mediaTypes, recent.mediaTypes),
+    [bootstrap.mediaTypes, recent.mediaTypes],
+  )
+  const orderedGroups = useMemo(
+    () => orderByRecentIds(bootstrap.groups, recent.groups),
+    [bootstrap.groups, recent.groups],
+  )
+  const orderedArtists = useMemo(
+    () => orderByRecentIds(bootstrap.artists, recent.artists),
+    [bootstrap.artists, recent.artists],
+  )
+  const orderedLanguages = useMemo(
+    () => orderByRecentStrings(bootstrap.languages, recent.languages),
+    [bootstrap.languages, recent.languages],
+  )
 
   const groupsByArtist = useMemo(
     () => buildGroupsByArtist(bootstrap.groups, false),
@@ -95,12 +125,12 @@ export function Catalog({ bootstrap, initialArtistId = '', onRefreshBootstrap, o
     return () => { live = false }
   }, [q, driveId, mediaTypeId, groupId, artistId, tag, language, year, duplicatesOnly, pathDiffers, sortBy, order, token, onUnauthorized])
 
-  function toggleSort(col: SortBy) {
-    if (sortBy === col) setOrder((o) => (o === 'asc' ? 'desc' : 'asc'))
-    else {
-      setSortBy(col)
-      setOrder(col === 'date' ? 'desc' : 'asc')
-    }
+  function toggleSort(col: Exclude<SortBy, ''>) {
+    setCatalogSort((cur) => {
+      const next = nextCatalogSort(cur, col)
+      saveCatalogSort(next)
+      return next
+    })
   }
 
   const sortMark = (col: SortBy) => (sortBy !== col ? '⬍' : order === 'asc' ? '▲' : '▼')
@@ -132,6 +162,16 @@ export function Catalog({ bootstrap, initialArtistId = '', onRefreshBootstrap, o
       } else {
         await createMedia(input)
       }
+      recordRecentMediaType(input.mediaTypeId)
+      if (input.groupIds.length > 0) {
+        recordRecentGroups(input.groupIds)
+      } else if (input.artistIds.length > 0) {
+        recordRecentArtists(input.artistIds)
+      }
+      if (input.language) {
+        recordRecentLanguage(input.language)
+      }
+      setRecent(loadRecentCache())
       setModalMode('closed')
       setEditing(null)
       reload()
@@ -198,25 +238,61 @@ export function Catalog({ bootstrap, initialArtistId = '', onRefreshBootstrap, o
             <option value="none">No drive</option>
             {bootstrap.drives.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
-          <select className="input" aria-label="Filter by media type" value={mediaTypeId} onChange={(e) => setMediaTypeId(e.target.value)}>
+          <select
+            className="input"
+            aria-label="Filter by media type"
+            value={mediaTypeId}
+            onChange={(e) => {
+              const val = e.target.value
+              setMediaTypeId(val)
+              if (val) setRecent(recordRecentMediaType(Number(val)))
+            }}
+          >
             <option value="">All types</option>
-            {bootstrap.mediaTypes.map((mt) => <option key={mt.id} value={mt.id}>{mt.label}</option>)}
+            {orderedMediaTypes.map((mt) => <option key={mt.id} value={mt.id}>{mt.label}</option>)}
           </select>
-          <select className="input" aria-label="Filter by group" value={groupId} onChange={(e) => setGroupId(e.target.value)}>
+          <select
+            className="input"
+            aria-label="Filter by group"
+            value={groupId}
+            onChange={(e) => {
+              const val = e.target.value
+              setGroupId(val)
+              if (val) setRecent(recordRecentGroups([Number(val)]))
+            }}
+          >
             <option value="">All groups</option>
-            {bootstrap.groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+            {orderedGroups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
           </select>
-          <select className="input" aria-label="Filter by artist" value={artistId} onChange={(e) => setArtistId(e.target.value)}>
+          <select
+            className="input"
+            aria-label="Filter by artist"
+            value={artistId}
+            onChange={(e) => {
+              const val = e.target.value
+              setArtistId(val)
+              if (val) setRecent(recordRecentArtists([Number(val)]))
+            }}
+          >
             <option value="">All artists</option>
-            {bootstrap.artists.map((a) => (
+            {orderedArtists.map((a) => (
               <option key={a.id} value={a.id}>
                 {artistOptionLabel(a, groupsByArtist, duplicateArtistNames)}
               </option>
             ))}
           </select>
-          <select className="input" aria-label="Filter by language" value={language} onChange={(e) => setLanguage(e.target.value)}>
+          <select
+            className="input"
+            aria-label="Filter by language"
+            value={language}
+            onChange={(e) => {
+              const val = e.target.value
+              setLanguage(val)
+              if (val) setRecent(recordRecentLanguage(val))
+            }}
+          >
             <option value="">All languages</option>
-            {bootstrap.languages.map((lang) => <option key={lang} value={lang}>{lang}</option>)}
+            {orderedLanguages.map((lang) => <option key={lang} value={lang}>{lang}</option>)}
           </select>
           <input
             className="input mono"
@@ -369,11 +445,6 @@ export function Catalog({ bootstrap, initialArtistId = '', onRefreshBootstrap, o
                       {m.pathDiffers && <span className="badge warn">Custom path</span>}
                     </div>
                     <div className="mono-path sub-line">{m.path || <span className="muted">(no path set)</span>}</div>
-                    {m.pathDiffers && m.suggestedPath && (
-                      <div className="sub-line">
-                        Suggested: <span className="mono-path">{m.suggestedPath}</span>
-                      </div>
-                    )}
                   </td>
 
                   <td>

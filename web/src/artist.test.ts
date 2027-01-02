@@ -10,12 +10,13 @@ import {
   validatePhotoUrl,
 } from './artist'
 
-const mkArtist = (id: number, name: string, aliases = '', notes = '', photoUrl = ''): Artist => ({
+const mkArtist = (id: number, name: string, aliases = '', notes = '', photoUrl = '', language = ''): Artist => ({
   id,
   name,
   aliases,
   notes,
   photoUrl,
+  language,
   createdAt: '2026-01-01T00:00:00Z',
 })
 
@@ -59,6 +60,7 @@ describe('duplicate artist name disambiguation', () => {
       aliases: '',
       debutDate: '2021-12-01',
       disbandDate: '',
+      language: '',
       notes: '',
       createdAt: '2026-01-01T00:00:00Z',
       memberships: [

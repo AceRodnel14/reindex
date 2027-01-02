@@ -12,16 +12,28 @@ import {
 } from '../api'
 import {
   activeMembersForGroups,
+  buildLanguageOptions,
   cleanPath,
-  DEFAULT_LANGUAGE,
   defaultDriveId,
+  defaultMediaTypeId,
   detectDateFromTitle,
+  inferMediaLanguage,
   normalizeLanguage,
   parseFlexibleDate,
+  resolveMediaDateScope,
   suggestPath,
   syncMediaTypeTag,
 } from '../archival'
 import { artistOptionLabel, buildGroupsByArtist, findDuplicateArtistNames } from '../artist'
+import {
+  loadRecentCache,
+  orderByRecentIds,
+  orderByRecentStrings,
+  orderMediaTypesWithRecent,
+  recordRecentArtists,
+  recordRecentGroups,
+  recordRecentMediaType,
+} from '../recent'
 import { ArtistPicker } from './ArtistParts'
 import { ErrorNote, errMsg } from './ui'
 
@@ -48,7 +60,7 @@ export function MediaForm({
   onArtistCreated,
   onUnauthorized,
 }: Props) {
-  const defaultTypeId = initial?.mediaTypeId ?? bootstrap.mediaTypes[0]?.id ?? 0
+  const defaultTypeId = initial?.mediaTypeId ?? defaultMediaTypeId(bootstrap.mediaTypes)
   const initialTypeSlug = bootstrap.mediaTypes.find((t) => t.id === defaultTypeId)?.slug.toLowerCase() ?? ''
 
   const [title, setTitle] = useState(initial?.title ?? '')
@@ -60,13 +72,15 @@ export function MediaForm({
   const [mediaDate, setMediaDate] = useState(initial?.mediaDate ?? '')
   const [yearStr, setYearStr] = useState(initial?.year ? String(initial.year) : '')
   const [endYearStr, setEndYearStr] = useState(initial?.endYear ? String(initial.endYear) : '')
-  const [language, setLanguage] = useState(initial?.language ?? '')
+  const [languageValue, setLanguageValue] = useState(initial?.language ?? '')
+  const [languageCustom, setLanguageCustom] = useState(Boolean(initial))
   const [dateTouched, setDateTouched] = useState(Boolean(initial))
   const [dateHint, setDateHint] = useState<string | null>(null)
 
   const [groupIds, setGroupIds] = useState<number[]>(initial?.groups.map((g) => g.id) ?? [])
   const [primaryGroupId, setPrimaryGroupId] = useState<number | null>(initial?.primaryGroupId ?? null)
   const [artistIds, setArtistIds] = useState<number[]>(initial?.artists.map((a) => a.id) ?? [])
+  const [artistsCustom, setArtistsCustom] = useState(Boolean(initial))
   const [memberHint, setMemberHint] = useState<string | null>(null)
 
   const [tags, setTags] = useState<string[]>(() => {
@@ -86,6 +100,20 @@ export function MediaForm({
   const [localError, setLocalError] = useState<string | null>(null)
 
   const [duplicates, setDuplicates] = useState<MediaDuplicate[]>([])
+  const [recent, setRecent] = useState(() => loadRecentCache())
+
+  const orderedMediaTypes = useMemo(
+    () => orderMediaTypesWithRecent(bootstrap.mediaTypes, recent.mediaTypes),
+    [bootstrap.mediaTypes, recent.mediaTypes],
+  )
+  const orderedGroups = useMemo(
+    () => orderByRecentIds(bootstrap.groups, recent.groups),
+    [bootstrap.groups, recent.groups],
+  )
+  const orderedArtists = useMemo(
+    () => orderByRecentIds(bootstrap.artists, recent.artists),
+    [bootstrap.artists, recent.artists],
+  )
 
   const selectedType = useMemo(
     () => bootstrap.mediaTypes.find((t) => t.id === mediaTypeId),
@@ -99,9 +127,25 @@ export function MediaForm({
     () => groupIds.map((id) => bootstrap.groups.find((g) => g.id === id)).filter((g): g is NonNullable<typeof g> => Boolean(g)),
     [bootstrap.groups, groupIds],
   )
+  const dateScope = useMemo(
+    () => resolveMediaDateScope(mediaDate, yearStr),
+    [mediaDate, yearStr],
+  )
+  const autoGroupMembers = useMemo(
+    () => activeMembersForGroups(bootstrap.groups, groupIds, dateScope.date, dateScope.year),
+    [bootstrap.groups, groupIds, dateScope.date, dateScope.year],
+  )
+  // Auto-follow active group members for the current date/year on new entries until artists are manually edited.
+  const displayedArtistIds = artistsCustom ? artistIds : autoGroupMembers
+  const artistsDifferFromAuto = useMemo(() => {
+    if (groupIds.length === 0) return false
+    if (displayedArtistIds.length !== autoGroupMembers.length) return true
+    return displayedArtistIds.some((id, idx) => id !== autoGroupMembers[idx])
+  }, [groupIds.length, displayedArtistIds, autoGroupMembers])
+
   const selectedArtists = useMemo(
-    () => artistIds.map((id) => bootstrap.artists.find((a) => a.id === id)).filter((a): a is NonNullable<typeof a> => Boolean(a)),
-    [bootstrap.artists, artistIds],
+    () => displayedArtistIds.map((id) => bootstrap.artists.find((a) => a.id === id)).filter((a): a is NonNullable<typeof a> => Boolean(a)),
+    [bootstrap.artists, displayedArtistIds],
   )
   const groupsByArtist = useMemo(
     () => buildGroupsByArtist(bootstrap.groups, false),
@@ -112,25 +156,30 @@ export function MediaForm({
     [bootstrap.artists],
   )
 
-  const parsedYear = useMemo(() => {
-    const n = Number(yearStr.trim())
-    return Number.isInteger(n) && n >= 1900 && n <= 2100 ? n : null
-  }, [yearStr])
+  const parsedYear = dateScope.year
+  const normalizedMediaDate = dateScope.date
 
-  const normalizedMediaDate = useMemo(() => {
-    const p = parseFlexibleDate(mediaDate)
-    return p && p.length === 10 ? p : ''
-  }, [mediaDate])
+  const inferredLanguage = useMemo(() => inferMediaLanguage({
+    allGroups: bootstrap.groups,
+    selectedGroups,
+    primaryGroupId,
+    selectedArtists,
+  }), [bootstrap.groups, selectedGroups, primaryGroupId, selectedArtists])
+
+  // Auto-follow group/artist language on new entries until manually edited.
+  const displayedLanguage = languageCustom ? languageValue : inferredLanguage
 
   const computedSuggestedPath = useMemo(() => suggestPath({
     mediaType: selectedType,
+    isFolder,
     drive: selectedDrive,
     groups: selectedGroups,
     primaryGroupId,
     artists: selectedArtists.map((a) => ({ id: a.id, name: a.name })),
+    mediaDate: normalizedMediaDate,
     year: parsedYear,
-    language,
-  }), [selectedType, selectedDrive, selectedGroups, primaryGroupId, selectedArtists, parsedYear, language])
+    language: displayedLanguage,
+  }), [selectedType, isFolder, selectedDrive, selectedGroups, primaryGroupId, selectedArtists, normalizedMediaDate, parsedYear, displayedLanguage])
 
   const detectedFromTitle = useMemo(() => detectDateFromTitle(title), [title])
 
@@ -179,6 +228,7 @@ export function MediaForm({
     const prevSlug = bootstrap.mediaTypes.find((t) => t.id === mediaTypeId)?.slug ?? null
     const nextSlug = bootstrap.mediaTypes.find((t) => t.id === nextTypeId)?.slug ?? ''
     setMediaTypeId(nextTypeId)
+    setRecent(recordRecentMediaType(nextTypeId))
     if (nextSlug) {
       setTags((prev) => syncMediaTypeTag(prev, prevSlug, nextSlug))
     }
@@ -210,25 +260,27 @@ export function MediaForm({
     if (groupIds.includes(gid)) return
     const nextGroupIds = [...groupIds, gid]
     setGroupIds(nextGroupIds)
+    setRecent(recordRecentGroups([gid]))
     if (nextGroupIds.length === 1) {
       setPrimaryGroupId(gid)
     }
-    const members = activeMembersForGroups(bootstrap.groups, [gid], normalizedMediaDate, parsedYear)
-    if (members.length > 0) {
-      let added = 0
-      setArtistIds((prev) => {
-        const merged = [...prev]
+    if (artistsCustom) {
+      const members = activeMembersForGroups(bootstrap.groups, [gid], normalizedMediaDate, parsedYear)
+      if (members.length > 0) {
+        const merged = [...artistIds]
+        let added = 0
         for (const aid of members) {
           if (!merged.includes(aid)) {
             merged.push(aid)
             added++
           }
         }
-        return merged
-      })
-      const g = bootstrap.groups.find((x) => x.id === gid)
-      const scope = normalizedMediaDate || (parsedYear ? String(parsedYear) : 'active lineup')
-      setMemberHint(`Auto-added ${added} member${added === 1 ? '' : 's'} from ${g?.name ?? 'group'} (${scope}). Remove anyone absent below.`)
+        setArtistIds(merged)
+        const g = bootstrap.groups.find((x) => x.id === gid)
+        setMemberHint(`Auto-added ${added} member${added === 1 ? '' : 's'} from ${g?.name ?? 'group'} (${dateScope.label}). Remove anyone absent below.`)
+      }
+    } else {
+      setMemberHint(null)
     }
     setGroupQuery('')
     setGroupOpen(false)
@@ -244,21 +296,25 @@ export function MediaForm({
 
   function syncMembersForDate() {
     if (groupIds.length === 0) return
-    const members = activeMembersForGroups(bootstrap.groups, groupIds, normalizedMediaDate, parsedYear)
-    setArtistIds(members)
-    const scope = normalizedMediaDate || (parsedYear ? String(parsedYear) : 'active lineup')
-    setMemberHint(`Synced ${members.length} member${members.length === 1 ? '' : 's'} for ${scope}.`)
+    setArtistIds(autoGroupMembers)
+    setArtistsCustom(false)
+    setMemberHint(null)
   }
 
   function addArtistId(aid: number) {
-    if (!artistIds.includes(aid)) {
-      setArtistIds((prev) => [...prev, aid])
+    if (!displayedArtistIds.includes(aid)) {
+      setArtistIds([...displayedArtistIds, aid])
+      setArtistsCustom(true)
+      setMemberHint(null)
     }
+    setRecent(recordRecentArtists([aid]))
     setArtistQuery('')
   }
 
   function removeArtistId(aid: number) {
-    setArtistIds((prev) => prev.filter((x) => x !== aid))
+    setArtistIds(displayedArtistIds.filter((x) => x !== aid))
+    setArtistsCustom(true)
+    setMemberHint(null)
   }
 
   async function handleInlineCreateArtist(name: string) {
@@ -267,9 +323,15 @@ export function MediaForm({
     setCreatingArtist(true)
     setLocalError(null)
     try {
-      const created = await createArtist({ name: clean, aliases: '', photoUrl: '', notes: '' })
+      const created = await createArtist({ name: clean, aliases: '', photoUrl: '', language: '', notes: '' })
       onArtistCreated(created)
-      setArtistIds((prev) => (prev.includes(created.id) ? prev : [...prev, created.id]))
+      setArtistIds((prev) => {
+        const base = artistsCustom ? prev : autoGroupMembers
+        return base.includes(created.id) ? base : [...base, created.id]
+      })
+      setArtistsCustom(true)
+      setRecent(recordRecentArtists([created.id]))
+      setMemberHint(null)
       setArtistQuery('')
     } catch (e) {
       if (e instanceof UnauthorizedError) onUnauthorized()
@@ -296,11 +358,11 @@ export function MediaForm({
 
   const filteredGroups = useMemo(() => {
     const q = groupQuery.trim().toLowerCase()
-    return bootstrap.groups
+    return orderedGroups
       .filter((g) => !groupIds.includes(g.id))
       .filter((g) => !q || g.name.toLowerCase().includes(q) || g.aliases.toLowerCase().includes(q))
       .slice(0, 12)
-  }, [bootstrap.groups, groupIds, groupQuery])
+  }, [orderedGroups, groupIds, groupQuery])
 
   const suggestedTags = useMemo(() => {
     const q = tagQuery.trim().toLowerCase()
@@ -310,11 +372,10 @@ export function MediaForm({
       .slice(0, 8)
   }, [bootstrap.tags, tags, tagQuery])
 
-  const languageOptions = useMemo(() => {
-    const common = [DEFAULT_LANGUAGE, 'eng', 'kor', 'jpn', 'zho', 'spa', 'tgl']
-    const set = new Set<string>([...common, ...bootstrap.languages])
-    return [...set]
-  }, [bootstrap.languages])
+  const languageOptions = useMemo(
+    () => orderByRecentStrings(buildLanguageOptions(bootstrap), recent.languages),
+    [bootstrap, recent.languages],
+  )
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -346,7 +407,7 @@ export function MediaForm({
       finalEndYear = n
     }
 
-    const finalLanguage = normalizeLanguage(language)
+    const finalLanguage = normalizeLanguage(displayedLanguage)
     if (!finalLanguage) {
       setLocalError('Language must be a 3-letter code (e.g. eng, kor, int).')
       return
@@ -367,7 +428,7 @@ export function MediaForm({
       language: finalLanguage,
       path: cleanPath(displayedPath),
       groupIds,
-      artistIds,
+      artistIds: displayedArtistIds,
       tags: finalTags,
       notes: notes.trim(),
     })
@@ -443,7 +504,7 @@ export function MediaForm({
             onChange={(e) => handleMediaTypeChange(Number(e.target.value))}
             required
           >
-            {bootstrap.mediaTypes.map((mt) => (
+            {orderedMediaTypes.map((mt) => (
               <option key={mt.id} value={mt.id}>
                 {mt.label} ({mt.slug})
               </option>
@@ -474,13 +535,17 @@ export function MediaForm({
             list="media-language-options"
             maxLength={3}
             placeholder="int (e.g. eng, kor)"
-            value={language}
-            onChange={(e) => setLanguage(e.target.value)}
+            value={displayedLanguage}
+            onChange={(e) => { setLanguageValue(e.target.value); setLanguageCustom(true) }}
             onBlur={() => {
-              const cleaned = language.trim().toLowerCase()
-              if (cleaned !== language) setLanguage(cleaned)
+              if (!languageCustom) return
+              const cleaned = languageValue.trim().toLowerCase()
+              if (cleaned !== languageValue) setLanguageValue(cleaned)
             }}
           />
+          {!languageCustom && inferredLanguage && (
+            <span className="hint">Auto-filled from selected {selectedGroups.length > 0 ? 'group' : 'artist'}</span>
+          )}
           <datalist id="media-language-options">
             {languageOptions.map((code) => (
               <option key={code} value={code} />
@@ -528,9 +593,9 @@ export function MediaForm({
       <div className="stack-sm">
         <div className="row between">
           <span className="field-label">Groups (optional, multiple allowed)</span>
-          {groupIds.length > 0 && (
+          {artistsDifferFromAuto && (
             <button type="button" className="btn small" onClick={syncMembersForDate}>
-              Sync members for {normalizedMediaDate || parsedYear || 'active lineup'}
+              Sync members for {dateScope.label}
             </button>
           )}
         </div>
@@ -591,7 +656,13 @@ export function MediaForm({
       {/* Present Artists picker with inline creation */}
       <div className="stack-sm">
         <span className="field-label">Present Artists (auto-filled from groups; remove absent or add solo/guests)</span>
-        {memberHint && <span className="hint">{memberHint}</span>}
+        {!artistsCustom && groupIds.length > 0 ? (
+          <span className="hint">
+            Auto-synced {autoGroupMembers.length} member{autoGroupMembers.length === 1 ? '' : 's'} for {dateScope.label}. Remove anyone absent below.
+          </span>
+        ) : memberHint ? (
+          <span className="hint">{memberHint}</span>
+        ) : null}
         {selectedArtists.length > 0 && (
           <div className="chips">
             {selectedArtists.map((a) => {
@@ -606,9 +677,9 @@ export function MediaForm({
           </div>
         )}
         <ArtistPicker
-          artists={bootstrap.artists}
+          artists={orderedArtists}
           groupsByArtist={groupsByArtist}
-          excludeIds={artistIds}
+          excludeIds={displayedArtistIds}
           value={artistQuery}
           placeholder="Search artist or type a new name to create inline..."
           creating={creatingArtist}

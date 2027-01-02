@@ -19,7 +19,7 @@ import (
 )
 
 // version is the release; override at build time with -ldflags "-X main.version=1.2.3".
-var version = "0.6.0"
+var version = "0.8.0"
 
 // static is the embedded web UI; nil for a backend-only build (web.go sets it).
 var static fs.FS

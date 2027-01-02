@@ -10,7 +10,7 @@ import (
 
 // CurrentBackupVersion is incremented whenever the JSON backup shape changes.
 // Older versions are upgraded step-by-step in ParseAndMigrateBackup.
-const CurrentBackupVersion = 4
+const CurrentBackupVersion = 6
 
 const maxBackupMedia = 50_000
 
@@ -99,6 +99,10 @@ func ParseAndMigrateBackup(raw []byte) (BackupPayload, int, error) {
 			envelope, err = migrateV2ToV3(envelope)
 		case 3:
 			envelope, err = migrateV3ToV4(envelope)
+		case 4:
+			envelope, err = migrateV4ToV5(envelope)
+		case 5:
+			envelope, err = migrateV5ToV6(envelope)
 		default:
 			return BackupPayload{}, srcVersion, fmt.Errorf("no migration path from version %d", v)
 		}
@@ -191,5 +195,17 @@ func migrateV2ToV3(env map[string]json.RawMessage) (map[string]json.RawMessage, 
 // migrateV3ToV4 upgrades v3 backups (before default drive flag) to v4.
 func migrateV3ToV4(env map[string]json.RawMessage) (map[string]json.RawMessage, error) {
 	env["schemaVersion"] = json.RawMessage(`4`)
+	return env, nil
+}
+
+// migrateV4ToV5 upgrades v4 backups (before group and artist language defaults) to v5.
+func migrateV4ToV5(env map[string]json.RawMessage) (map[string]json.RawMessage, error) {
+	env["schemaVersion"] = json.RawMessage(`5`)
+	return env, nil
+}
+
+// migrateV5ToV6 upgrades v5 backups (before media type folder templates and default flag) to v6.
+func migrateV5ToV6(env map[string]json.RawMessage) (map[string]json.RawMessage, error) {
+	env["schemaVersion"] = json.RawMessage(`6`)
 	return env, nil
 }

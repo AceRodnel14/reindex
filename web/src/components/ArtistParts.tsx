@@ -1,6 +1,7 @@
 import { useMemo, useState, type KeyboardEvent } from 'react'
 
 import type { Artist } from '../api'
+import type { ResolvedLanguage } from '../archival'
 import { artistInitials } from '../artist'
 import { Modal } from './ui'
 
@@ -53,12 +54,14 @@ export function ArtistAvatar({
 export function ArtistProfileModal({
   artist,
   groups,
+  resolvedLanguage,
   onClose,
   onEdit,
   onViewMedia,
 }: {
   artist: Artist
   groups: string[]
+  resolvedLanguage?: ResolvedLanguage
   onClose: () => void
   onEdit?: (artist: Artist) => void
   onViewMedia?: (artistId: number) => void
@@ -89,6 +92,15 @@ export function ArtistProfileModal({
               ))
             ) : (
               <span className="badge muted-pill">Solo / Independent</span>
+            )}
+            {resolvedLanguage?.language && (
+              <span
+                className={resolvedLanguage.inheritedFrom ? 'badge muted-pill mono-path' : 'badge mono-path'}
+                title={resolvedLanguage.inheritedFrom ? `Inherited from ${resolvedLanguage.inheritedFrom}` : 'Custom artist language'}
+              >
+                {resolvedLanguage.language}
+                {resolvedLanguage.inheritedFrom ? ` (from ${resolvedLanguage.inheritedFrom})` : ''}
+              </span>
             )}
           </div>
           {imgFailed && artist.photoUrl && (

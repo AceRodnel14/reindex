@@ -192,18 +192,62 @@ func (f *fakeStore) DeleteDrive(_ context.Context, id int64) error {
 func (f *fakeStore) ListMediaTypes(_ context.Context) ([]store.MediaType, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return slices.Clone(f.mediaTypes), nil
+	out := slices.Clone(f.mediaTypes)
+	slices.SortFunc(out, func(a, b store.MediaType) int {
+		if a.IsDefault != b.IsDefault {
+			if a.IsDefault {
+				return -1
+			}
+			return 1
+		}
+		if a.SortOrder != b.SortOrder {
+			return a.SortOrder - b.SortOrder
+		}
+		if c := strings.Compare(strings.ToLower(a.Label), strings.ToLower(b.Label)); c != 0 {
+			return c
+		}
+		if a.ID < b.ID {
+			return -1
+		}
+		if a.ID > b.ID {
+			return 1
+		}
+		return 0
+	})
+	return out, nil
 }
 
 func (f *fakeStore) CreateMediaType(_ context.Context, in store.MediaTypeInput) (store.MediaType, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	maxOrder := 0
 	for _, mt := range f.mediaTypes {
 		if strings.EqualFold(mt.Slug, in.Slug) {
 			return store.MediaType{}, store.ErrExists
 		}
+		if mt.SortOrder > maxOrder {
+			maxOrder = mt.SortOrder
+		}
 	}
-	mt := store.MediaType{ID: f.alloc(), Slug: in.Slug, Label: in.Label, PathTemplate: in.PathTemplate, SortOrder: in.SortOrder, CreatedAt: time.Now()}
+	sortOrder := in.SortOrder
+	if sortOrder <= 0 {
+		sortOrder = maxOrder + 10
+	}
+	if in.IsDefault {
+		for i := range f.mediaTypes {
+			f.mediaTypes[i].IsDefault = false
+		}
+	}
+	mt := store.MediaType{
+		ID:                 f.alloc(),
+		Slug:               in.Slug,
+		Label:              in.Label,
+		PathTemplate:       in.PathTemplate,
+		FolderPathTemplate: in.FolderPathTemplate,
+		SortOrder:          sortOrder,
+		IsDefault:          in.IsDefault,
+		CreatedAt:          time.Now(),
+	}
 	f.mediaTypes = append(f.mediaTypes, mt)
 	return mt, nil
 }
@@ -211,16 +255,52 @@ func (f *fakeStore) CreateMediaType(_ context.Context, in store.MediaTypeInput) 
 func (f *fakeStore) UpdateMediaType(_ context.Context, id int64, in store.MediaTypeInput) (store.MediaType, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	idx := -1
 	for i, mt := range f.mediaTypes {
+		if mt.ID != id && strings.EqualFold(mt.Slug, in.Slug) {
+			return store.MediaType{}, store.ErrExists
+		}
 		if mt.ID == id {
-			f.mediaTypes[i].Slug = in.Slug
-			f.mediaTypes[i].Label = in.Label
-			f.mediaTypes[i].PathTemplate = in.PathTemplate
-			f.mediaTypes[i].SortOrder = in.SortOrder
-			return f.mediaTypes[i], nil
+			idx = i
 		}
 	}
-	return store.MediaType{}, store.ErrNotFound
+	if idx < 0 {
+		return store.MediaType{}, store.ErrNotFound
+	}
+	if in.IsDefault {
+		for i := range f.mediaTypes {
+			f.mediaTypes[i].IsDefault = false
+		}
+	}
+	f.mediaTypes[idx].Slug = in.Slug
+	f.mediaTypes[idx].Label = in.Label
+	f.mediaTypes[idx].PathTemplate = in.PathTemplate
+	f.mediaTypes[idx].FolderPathTemplate = in.FolderPathTemplate
+	if in.SortOrder > 0 {
+		f.mediaTypes[idx].SortOrder = in.SortOrder
+	}
+	f.mediaTypes[idx].IsDefault = in.IsDefault
+	return f.mediaTypes[idx], nil
+}
+
+func (f *fakeStore) ReorderMediaTypes(ctx context.Context, ids []int64) ([]store.MediaType, error) {
+	f.mu.Lock()
+	for _, id := range ids {
+		if !slices.ContainsFunc(f.mediaTypes, func(mt store.MediaType) bool { return mt.ID == id }) {
+			f.mu.Unlock()
+			return nil, store.ErrNotFound
+		}
+	}
+	for pos, id := range ids {
+		for i := range f.mediaTypes {
+			if f.mediaTypes[i].ID == id {
+				f.mediaTypes[i].SortOrder = (pos + 1) * 10
+				break
+			}
+		}
+	}
+	f.mu.Unlock()
+	return f.ListMediaTypes(ctx)
 }
 
 func (f *fakeStore) DeleteMediaType(_ context.Context, id int64) error {
@@ -248,7 +328,7 @@ func (f *fakeStore) ListArtists(_ context.Context) ([]store.Artist, error) {
 func (f *fakeStore) CreateArtist(_ context.Context, in store.ArtistInput) (store.Artist, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	a := store.Artist{ID: f.alloc(), Name: in.Name, Aliases: in.Aliases, PhotoURL: in.PhotoURL, Notes: in.Notes, CreatedAt: time.Now()}
+	a := store.Artist{ID: f.alloc(), Name: in.Name, Aliases: in.Aliases, PhotoURL: in.PhotoURL, Language: in.Language, Notes: in.Notes, CreatedAt: time.Now()}
 	f.artists = append(f.artists, a)
 	return a, nil
 }
@@ -261,6 +341,7 @@ func (f *fakeStore) UpdateArtist(_ context.Context, id int64, in store.ArtistInp
 			f.artists[i].Name = in.Name
 			f.artists[i].Aliases = in.Aliases
 			f.artists[i].PhotoURL = in.PhotoURL
+			f.artists[i].Language = in.Language
 			f.artists[i].Notes = in.Notes
 			return f.artists[i], nil
 		}
@@ -303,7 +384,7 @@ func (f *fakeStore) CreateGroup(_ context.Context, in store.GroupInput) (store.G
 			return store.Group{}, store.ErrExists
 		}
 	}
-	g := store.Group{ID: f.alloc(), Name: in.Name, PathName: in.PathName, Aliases: in.Aliases, DebutDate: in.DebutDate, DisbandDate: in.DisbandDate, Notes: in.Notes, Memberships: []store.Membership{}, CreatedAt: time.Now()}
+	g := store.Group{ID: f.alloc(), Name: in.Name, PathName: in.PathName, Aliases: in.Aliases, DebutDate: in.DebutDate, DisbandDate: in.DisbandDate, Language: in.Language, Notes: in.Notes, Memberships: []store.Membership{}, CreatedAt: time.Now()}
 	f.groups = append(f.groups, g)
 	return g, nil
 }
@@ -318,6 +399,7 @@ func (f *fakeStore) UpdateGroup(_ context.Context, id int64, in store.GroupInput
 			f.groups[i].Aliases = in.Aliases
 			f.groups[i].DebutDate = in.DebutDate
 			f.groups[i].DisbandDate = in.DisbandDate
+			f.groups[i].Language = in.Language
 			f.groups[i].Notes = in.Notes
 			return f.groups[i], nil
 		}
@@ -428,7 +510,7 @@ func (f *fakeStore) materialize(fm fakeMedia) store.Media {
 	if len(artists) > 0 {
 		artistSeg = artists[0].Name
 	}
-	suggested := store.SuggestPath(mt.PathTemplate, driveSeg, mt.Slug, fm.language, groupSeg, artistSeg, fm.year)
+	suggested := store.SuggestPath(mt.EffectiveTemplate(fm.isFolder), driveSeg, mt.Slug, fm.language, groupSeg, artistSeg, fm.mediaDate, fm.year)
 	dupCount := 0
 	for _, other := range f.media {
 		if other.normTitle == fm.normTitle {
@@ -581,6 +663,7 @@ func (f *fakeStore) ImportBackup(ctx context.Context, payload store.BackupPayloa
 				return strings.EqualFold(ex.Name, a.Name) &&
 					strings.EqualFold(ex.Aliases, a.Aliases) &&
 					ex.PhotoURL == a.PhotoURL &&
+					strings.EqualFold(ex.Language, a.Language) &&
 					strings.EqualFold(ex.Notes, a.Notes)
 			})
 			f.mu.Unlock()
@@ -589,14 +672,14 @@ func (f *fakeStore) ImportBackup(ctx context.Context, payload store.BackupPayloa
 				continue
 			}
 		}
-		if _, err := f.CreateArtist(ctx, store.ArtistInput{Name: a.Name, Aliases: a.Aliases, PhotoURL: a.PhotoURL, Notes: a.Notes}); err == nil {
+		if _, err := f.CreateArtist(ctx, store.ArtistInput{Name: a.Name, Aliases: a.Aliases, PhotoURL: a.PhotoURL, Language: a.Language, Notes: a.Notes}); err == nil {
 			res.Artists.Imported++
 		} else {
 			res.Artists.Skipped++
 		}
 	}
 	for _, g := range payload.Groups {
-		if _, err := f.CreateGroup(ctx, store.GroupInput{Name: g.Name, PathName: g.PathName, Aliases: g.Aliases, DebutDate: g.DebutDate, DisbandDate: g.DisbandDate, Notes: g.Notes}); err == nil {
+		if _, err := f.CreateGroup(ctx, store.GroupInput{Name: g.Name, PathName: g.PathName, Aliases: g.Aliases, DebutDate: g.DebutDate, DisbandDate: g.DisbandDate, Language: g.Language, Notes: g.Notes}); err == nil {
 			res.Groups.Imported++
 		} else {
 			res.Groups.Skipped++

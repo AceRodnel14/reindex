@@ -32,14 +32,19 @@ WHERE NOT EXISTS (SELECT 1 FROM drives WHERE is_default)
   AND (SELECT count(*) FROM drives) = 1;
 
 CREATE TABLE IF NOT EXISTS media_types (
-    id            BIGSERIAL PRIMARY KEY,
-    slug          TEXT NOT NULL,
-    label         TEXT NOT NULL,
-    path_template TEXT NOT NULL,
-    sort_order    INT NOT NULL DEFAULT 100,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+    id                   BIGSERIAL PRIMARY KEY,
+    slug                 TEXT NOT NULL,
+    label                TEXT NOT NULL,
+    path_template        TEXT NOT NULL,
+    folder_path_template TEXT NOT NULL DEFAULT '',
+    sort_order           INT NOT NULL DEFAULT 100,
+    is_default           BOOLEAN NOT NULL DEFAULT false,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE media_types ADD COLUMN IF NOT EXISTS folder_path_template TEXT NOT NULL DEFAULT '';
+ALTER TABLE media_types ADD COLUMN IF NOT EXISTS is_default BOOLEAN NOT NULL DEFAULT false;
 CREATE UNIQUE INDEX IF NOT EXISTS media_types_slug_idx ON media_types (lower(slug));
+CREATE UNIQUE INDEX IF NOT EXISTS media_types_single_default_idx ON media_types (is_default) WHERE is_default;
 UPDATE media_types
 SET path_template = '{drive}/{media_type}/{language}/{year}/'
 WHERE slug IN ('variety', 'series', 'movies')
@@ -52,11 +57,13 @@ CREATE TABLE IF NOT EXISTS groups (
     aliases      TEXT NOT NULL DEFAULT '',
     debut_date   TEXT NOT NULL DEFAULT '',
     disband_date TEXT NOT NULL DEFAULT '',
+    language     TEXT NOT NULL DEFAULT '',
     notes        TEXT NOT NULL DEFAULT '',
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE groups ADD COLUMN IF NOT EXISTS debut_date TEXT NOT NULL DEFAULT '';
 ALTER TABLE groups ADD COLUMN IF NOT EXISTS disband_date TEXT NOT NULL DEFAULT '';
+ALTER TABLE groups ADD COLUMN IF NOT EXISTS language TEXT NOT NULL DEFAULT '';
 CREATE UNIQUE INDEX IF NOT EXISTS groups_name_idx ON groups (lower(name));
 
 CREATE TABLE IF NOT EXISTS artists (
@@ -64,10 +71,12 @@ CREATE TABLE IF NOT EXISTS artists (
     name       TEXT NOT NULL,
     aliases    TEXT NOT NULL DEFAULT '',
     photo_url  TEXT NOT NULL DEFAULT '',
+    language   TEXT NOT NULL DEFAULT '',
     notes      TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE artists ADD COLUMN IF NOT EXISTS photo_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE artists ADD COLUMN IF NOT EXISTS language TEXT NOT NULL DEFAULT '';
 DROP INDEX IF EXISTS artists_name_idx;
 CREATE INDEX IF NOT EXISTS artists_name_lookup_idx ON artists (lower(name));
 
@@ -420,11 +429,12 @@ func (s *PGStore) DeleteDrive(ctx context.Context, id int64) error {
 
 // --- Media Types ---
 
-// ListMediaTypes returns all media types ordered by sort_order then label.
+// ListMediaTypes returns all media types ordered with the default first,
+// then by sort_order, label, and ID.
 func (s *PGStore) ListMediaTypes(ctx context.Context) ([]MediaType, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, slug, label, path_template, sort_order, created_at
-		 FROM media_types ORDER BY sort_order, lower(label), id`)
+		`SELECT id, slug, label, path_template, folder_path_template, sort_order, is_default, created_at
+		 FROM media_types ORDER BY is_default DESC, sort_order, lower(label), id`)
 	if err != nil {
 		return nil, err
 	}
@@ -432,7 +442,7 @@ func (s *PGStore) ListMediaTypes(ctx context.Context) ([]MediaType, error) {
 	out := []MediaType{}
 	for rows.Next() {
 		var mt MediaType
-		if err := rows.Scan(&mt.ID, &mt.Slug, &mt.Label, &mt.PathTemplate, &mt.SortOrder, &mt.CreatedAt); err != nil {
+		if err := rows.Scan(&mt.ID, &mt.Slug, &mt.Label, &mt.PathTemplate, &mt.FolderPathTemplate, &mt.SortOrder, &mt.IsDefault, &mt.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, mt)
@@ -440,32 +450,104 @@ func (s *PGStore) ListMediaTypes(ctx context.Context) ([]MediaType, error) {
 	return out, rows.Err()
 }
 
-// CreateMediaType inserts a media type.
+// CreateMediaType inserts a media type, appending to the end when SortOrder is 0
+// and clearing any previous default atomically when IsDefault is true.
 func (s *PGStore) CreateMediaType(ctx context.Context, in MediaTypeInput) (MediaType, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return MediaType{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	sortOrder := in.SortOrder
+	if sortOrder <= 0 {
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(sort_order), 0) + 10 FROM media_types`).Scan(&sortOrder); err != nil {
+			return MediaType{}, err
+		}
+	}
+	if in.IsDefault {
+		if _, err := tx.Exec(ctx, `UPDATE media_types SET is_default = false WHERE is_default`); err != nil {
+			return MediaType{}, err
+		}
+	}
+
 	var mt MediaType
-	err := s.pool.QueryRow(ctx,
-		`INSERT INTO media_types (slug, label, path_template, sort_order) VALUES ($1, $2, $3, $4)
-		 RETURNING id, slug, label, path_template, sort_order, created_at`,
-		in.Slug, in.Label, in.PathTemplate, in.SortOrder,
-	).Scan(&mt.ID, &mt.Slug, &mt.Label, &mt.PathTemplate, &mt.SortOrder, &mt.CreatedAt)
+	err = tx.QueryRow(ctx,
+		`INSERT INTO media_types (slug, label, path_template, folder_path_template, sort_order, is_default)
+		 VALUES ($1, $2, $3, $4, $5, $6)
+		 RETURNING id, slug, label, path_template, folder_path_template, sort_order, is_default, created_at`,
+		in.Slug, in.Label, in.PathTemplate, in.FolderPathTemplate, sortOrder, in.IsDefault,
+	).Scan(&mt.ID, &mt.Slug, &mt.Label, &mt.PathTemplate, &mt.FolderPathTemplate, &mt.SortOrder, &mt.IsDefault, &mt.CreatedAt)
 	if isUnique(err) {
 		return MediaType{}, ErrExists
 	}
-	return mt, err
+	if err != nil {
+		return MediaType{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return MediaType{}, err
+	}
+	return mt, nil
 }
 
-// UpdateMediaType updates a media type by ID.
+// UpdateMediaType updates a media type by ID, maintaining at most one default media type.
 func (s *PGStore) UpdateMediaType(ctx context.Context, id int64, in MediaTypeInput) (MediaType, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return MediaType{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if in.IsDefault {
+		if _, err := tx.Exec(ctx, `UPDATE media_types SET is_default = false WHERE is_default AND id <> $1`, id); err != nil {
+			return MediaType{}, err
+		}
+	}
+
 	var mt MediaType
-	err := s.pool.QueryRow(ctx,
-		`UPDATE media_types SET slug = $2, label = $3, path_template = $4, sort_order = $5 WHERE id = $1
-		 RETURNING id, slug, label, path_template, sort_order, created_at`,
-		id, in.Slug, in.Label, in.PathTemplate, in.SortOrder,
-	).Scan(&mt.ID, &mt.Slug, &mt.Label, &mt.PathTemplate, &mt.SortOrder, &mt.CreatedAt)
+	err = tx.QueryRow(ctx,
+		`UPDATE media_types
+		 SET slug = $2, label = $3, path_template = $4, folder_path_template = $5,
+		     sort_order = CASE WHEN $6 > 0 THEN $6 ELSE sort_order END,
+		     is_default = $7
+		 WHERE id = $1
+		 RETURNING id, slug, label, path_template, folder_path_template, sort_order, is_default, created_at`,
+		id, in.Slug, in.Label, in.PathTemplate, in.FolderPathTemplate, in.SortOrder, in.IsDefault,
+	).Scan(&mt.ID, &mt.Slug, &mt.Label, &mt.PathTemplate, &mt.FolderPathTemplate, &mt.SortOrder, &mt.IsDefault, &mt.CreatedAt)
 	if isUnique(err) {
 		return MediaType{}, ErrExists
 	}
-	return mt, notFound(err)
+	if err != nil {
+		return MediaType{}, notFound(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return MediaType{}, err
+	}
+	return mt, nil
+}
+
+// ReorderMediaTypes updates sort_order for the provided media type IDs in order
+// inside a single transaction and returns the resulting ordered list.
+func (s *PGStore) ReorderMediaTypes(ctx context.Context, ids []int64) ([]MediaType, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	for i, id := range ids {
+		tag, err := tx.Exec(ctx, `UPDATE media_types SET sort_order = $2 WHERE id = $1`, id, (i+1)*10)
+		if err != nil {
+			return nil, err
+		}
+		if tag.RowsAffected() == 0 {
+			return nil, ErrNotFound
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return s.ListMediaTypes(ctx)
 }
 
 // DeleteMediaType deletes a media type unless media entries still reference it.
@@ -488,7 +570,7 @@ func (s *PGStore) DeleteMediaType(ctx context.Context, id int64) error {
 // ListArtists returns all artists ordered by name.
 func (s *PGStore) ListArtists(ctx context.Context) ([]Artist, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, name, aliases, photo_url, notes, created_at FROM artists ORDER BY lower(name), id`)
+		`SELECT id, name, aliases, photo_url, language, notes, created_at FROM artists ORDER BY lower(name), id`)
 	if err != nil {
 		return nil, err
 	}
@@ -496,7 +578,7 @@ func (s *PGStore) ListArtists(ctx context.Context) ([]Artist, error) {
 	out := []Artist{}
 	for rows.Next() {
 		var a Artist
-		if err := rows.Scan(&a.ID, &a.Name, &a.Aliases, &a.PhotoURL, &a.Notes, &a.CreatedAt); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Aliases, &a.PhotoURL, &a.Language, &a.Notes, &a.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -508,10 +590,10 @@ func (s *PGStore) ListArtists(ctx context.Context) ([]Artist, error) {
 func (s *PGStore) CreateArtist(ctx context.Context, in ArtistInput) (Artist, error) {
 	var a Artist
 	err := s.pool.QueryRow(ctx,
-		`INSERT INTO artists (name, aliases, photo_url, notes) VALUES ($1, $2, $3, $4)
-		 RETURNING id, name, aliases, photo_url, notes, created_at`,
-		in.Name, in.Aliases, in.PhotoURL, in.Notes,
-	).Scan(&a.ID, &a.Name, &a.Aliases, &a.PhotoURL, &a.Notes, &a.CreatedAt)
+		`INSERT INTO artists (name, aliases, photo_url, language, notes) VALUES ($1, $2, $3, $4, $5)
+		 RETURNING id, name, aliases, photo_url, language, notes, created_at`,
+		in.Name, in.Aliases, in.PhotoURL, in.Language, in.Notes,
+	).Scan(&a.ID, &a.Name, &a.Aliases, &a.PhotoURL, &a.Language, &a.Notes, &a.CreatedAt)
 	if isUnique(err) {
 		return Artist{}, ErrExists
 	}
@@ -522,10 +604,10 @@ func (s *PGStore) CreateArtist(ctx context.Context, in ArtistInput) (Artist, err
 func (s *PGStore) UpdateArtist(ctx context.Context, id int64, in ArtistInput) (Artist, error) {
 	var a Artist
 	err := s.pool.QueryRow(ctx,
-		`UPDATE artists SET name = $2, aliases = $3, photo_url = $4, notes = $5 WHERE id = $1
-		 RETURNING id, name, aliases, photo_url, notes, created_at`,
-		id, in.Name, in.Aliases, in.PhotoURL, in.Notes,
-	).Scan(&a.ID, &a.Name, &a.Aliases, &a.PhotoURL, &a.Notes, &a.CreatedAt)
+		`UPDATE artists SET name = $2, aliases = $3, photo_url = $4, language = $5, notes = $6 WHERE id = $1
+		 RETURNING id, name, aliases, photo_url, language, notes, created_at`,
+		id, in.Name, in.Aliases, in.PhotoURL, in.Language, in.Notes,
+	).Scan(&a.ID, &a.Name, &a.Aliases, &a.PhotoURL, &a.Language, &a.Notes, &a.CreatedAt)
 	if isUnique(err) {
 		return Artist{}, ErrExists
 	}
@@ -549,7 +631,7 @@ func (s *PGStore) DeleteArtist(ctx context.Context, id int64) error {
 // ListGroups returns all groups with their membership histories.
 func (s *PGStore) ListGroups(ctx context.Context) ([]Group, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, name, path_name, aliases, debut_date, disband_date, notes, created_at FROM groups ORDER BY lower(name), id`)
+		`SELECT id, name, path_name, aliases, debut_date, disband_date, language, notes, created_at FROM groups ORDER BY lower(name), id`)
 	if err != nil {
 		return nil, err
 	}
@@ -559,7 +641,7 @@ func (s *PGStore) ListGroups(ctx context.Context) ([]Group, error) {
 	for rows.Next() {
 		var g Group
 		g.Memberships = []Membership{}
-		if err := rows.Scan(&g.ID, &g.Name, &g.PathName, &g.Aliases, &g.DebutDate, &g.DisbandDate, &g.Notes, &g.CreatedAt); err != nil {
+		if err := rows.Scan(&g.ID, &g.Name, &g.PathName, &g.Aliases, &g.DebutDate, &g.DisbandDate, &g.Language, &g.Notes, &g.CreatedAt); err != nil {
 			return nil, err
 		}
 		byID[g.ID] = len(out)
@@ -595,10 +677,10 @@ func (s *PGStore) CreateGroup(ctx context.Context, in GroupInput) (Group, error)
 	var g Group
 	g.Memberships = []Membership{}
 	err := s.pool.QueryRow(ctx,
-		`INSERT INTO groups (name, path_name, aliases, debut_date, disband_date, notes) VALUES ($1, $2, $3, $4, $5, $6)
-		 RETURNING id, name, path_name, aliases, debut_date, disband_date, notes, created_at`,
-		in.Name, in.PathName, in.Aliases, in.DebutDate, in.DisbandDate, in.Notes,
-	).Scan(&g.ID, &g.Name, &g.PathName, &g.Aliases, &g.DebutDate, &g.DisbandDate, &g.Notes, &g.CreatedAt)
+		`INSERT INTO groups (name, path_name, aliases, debut_date, disband_date, language, notes) VALUES ($1, $2, $3, $4, $5, $6, $7)
+		 RETURNING id, name, path_name, aliases, debut_date, disband_date, language, notes, created_at`,
+		in.Name, in.PathName, in.Aliases, in.DebutDate, in.DisbandDate, in.Language, in.Notes,
+	).Scan(&g.ID, &g.Name, &g.PathName, &g.Aliases, &g.DebutDate, &g.DisbandDate, &g.Language, &g.Notes, &g.CreatedAt)
 	if isUnique(err) {
 		return Group{}, ErrExists
 	}
@@ -609,10 +691,10 @@ func (s *PGStore) CreateGroup(ctx context.Context, in GroupInput) (Group, error)
 func (s *PGStore) UpdateGroup(ctx context.Context, id int64, in GroupInput) (Group, error) {
 	var g Group
 	err := s.pool.QueryRow(ctx,
-		`UPDATE groups SET name = $2, path_name = $3, aliases = $4, debut_date = $5, disband_date = $6, notes = $7 WHERE id = $1
-		 RETURNING id, name, path_name, aliases, debut_date, disband_date, notes, created_at`,
-		id, in.Name, in.PathName, in.Aliases, in.DebutDate, in.DisbandDate, in.Notes,
-	).Scan(&g.ID, &g.Name, &g.PathName, &g.Aliases, &g.DebutDate, &g.DisbandDate, &g.Notes, &g.CreatedAt)
+		`UPDATE groups SET name = $2, path_name = $3, aliases = $4, debut_date = $5, disband_date = $6, language = $7, notes = $8 WHERE id = $1
+		 RETURNING id, name, path_name, aliases, debut_date, disband_date, language, notes, created_at`,
+		id, in.Name, in.PathName, in.Aliases, in.DebutDate, in.DisbandDate, in.Language, in.Notes,
+	).Scan(&g.ID, &g.Name, &g.PathName, &g.Aliases, &g.DebutDate, &g.DisbandDate, &g.Language, &g.Notes, &g.CreatedAt)
 	if isUnique(err) {
 		return Group{}, ErrExists
 	}
@@ -789,7 +871,7 @@ func (s *PGStore) ListMedia(ctx context.Context, f MediaFilter) ([]Media, error)
 			FROM media
 			GROUP BY normalized_title
 		)
-		SELECT m.id, m.title, m.is_folder, m.media_type_id, mt.slug, mt.label, mt.path_template,
+		SELECT m.id, m.title, m.is_folder, m.media_type_id, mt.slug, mt.label, mt.path_template, mt.folder_path_template,
 		       m.drive_id, COALESCE(d.name, ''), COALESCE(d.root_path, ''),
 		       m.primary_group_id, m.media_date, m.year, m.end_year, m.language, m.path, m.tags, m.notes,
 		       m.created_at, m.updated_at, dup.cnt
@@ -808,8 +890,9 @@ func (s *PGStore) ListMedia(ctx context.Context, f MediaFilter) ([]Media, error)
 	defer rows.Close()
 
 	type rowMeta struct {
-		pathTemplate string
-		driveSeg     string
+		pathTemplate       string
+		folderPathTemplate string
+		driveSeg           string
 	}
 	items := []Media{}
 	metas := []rowMeta{}
@@ -818,9 +901,9 @@ func (s *PGStore) ListMedia(ctx context.Context, f MediaFilter) ([]Media, error)
 
 	for rows.Next() {
 		var m Media
-		var tmpl, driveRoot string
+		var tmpl, folderTmpl, driveRoot string
 		if err := rows.Scan(
-			&m.ID, &m.Title, &m.IsFolder, &m.MediaTypeID, &m.MediaTypeSlug, &m.MediaTypeLabel, &tmpl,
+			&m.ID, &m.Title, &m.IsFolder, &m.MediaTypeID, &m.MediaTypeSlug, &m.MediaTypeLabel, &tmpl, &folderTmpl,
 			&m.DriveID, &m.DriveName, &driveRoot,
 			&m.PrimaryGroupID, &m.MediaDate, &m.Year, &m.EndYear, &m.Language, &m.Path, &m.Tags, &m.Notes,
 			&m.CreatedAt, &m.UpdatedAt, &m.DuplicateCount,
@@ -841,7 +924,7 @@ func (s *PGStore) ListMedia(ctx context.Context, f MediaFilter) ([]Media, error)
 		}
 		idxByID[m.ID] = len(items)
 		items = append(items, m)
-		metas = append(metas, rowMeta{pathTemplate: tmpl, driveSeg: driveSeg})
+		metas = append(metas, rowMeta{pathTemplate: tmpl, folderPathTemplate: folderTmpl, driveSeg: driveSeg})
 		ids = append(ids, m.ID)
 	}
 	if err := rows.Err(); err != nil {
@@ -921,7 +1004,11 @@ func (s *PGStore) ListMedia(ctx context.Context, f MediaFilter) ([]Media, error)
 		if len(m.Artists) > 0 {
 			artistSeg = m.Artists[0].Name
 		}
-		m.SuggestedPath = SuggestPath(metas[i].pathTemplate, metas[i].driveSeg, m.MediaTypeSlug, m.Language, groupSeg, artistSeg, m.Year)
+		effTmpl := metas[i].pathTemplate
+		if m.IsFolder && strings.TrimSpace(metas[i].folderPathTemplate) != "" {
+			effTmpl = strings.TrimSpace(metas[i].folderPathTemplate)
+		}
+		m.SuggestedPath = SuggestPath(effTmpl, metas[i].driveSeg, m.MediaTypeSlug, m.Language, groupSeg, artistSeg, m.MediaDate, m.Year)
 		m.PathDiffers = m.SuggestedPath != "" && !strings.EqualFold(CleanPath(m.Path), m.SuggestedPath)
 		if f.PathDiffers && !m.PathDiffers {
 			continue

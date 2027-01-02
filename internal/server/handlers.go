@@ -161,6 +161,37 @@ func (s *Server) handleUpdateMediaType(w http.ResponseWriter, r *http.Request, s
 	writeJSON(w, http.StatusOK, item)
 }
 
+func (s *Server) handleReorderMediaTypes(w http.ResponseWriter, r *http.Request, st store.Store) {
+	var body struct {
+		IDs []int64 `json:"ids"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if len(body.IDs) == 0 {
+		writeError(w, http.StatusBadRequest, "ids must be a non-empty list")
+		return
+	}
+	seen := make(map[int64]struct{}, len(body.IDs))
+	for _, id := range body.IDs {
+		if id <= 0 {
+			writeError(w, http.StatusBadRequest, "ids must contain positive integers")
+			return
+		}
+		if _, dup := seen[id]; dup {
+			writeError(w, http.StatusBadRequest, "ids must not contain duplicates")
+			return
+		}
+		seen[id] = struct{}{}
+	}
+	items, err := st.ReorderMediaTypes(r.Context(), body.IDs)
+	if err != nil {
+		storeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
 func (s *Server) handleDeleteMediaType(w http.ResponseWriter, r *http.Request, st store.Store) {
 	id, ok := parsePathID(w, r)
 	if !ok {

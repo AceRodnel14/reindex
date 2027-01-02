@@ -16,10 +16,24 @@ import {
   type Group,
   type Membership,
 } from '../api'
-import { effectiveMembershipRange, formatRange } from '../archival'
+import {
+  buildLanguageOptions,
+  effectiveMembershipRange,
+  formatRange,
+  normalizeOptionalLanguage,
+  resolveArtistLanguage,
+} from '../archival'
 import { buildGroupsByArtist, validatePhotoUrl } from '../artist'
+import {
+  loadRecentCache,
+  orderByRecentIds,
+  orderByRecentStrings,
+  recordRecentArtists,
+  recordRecentGroups,
+  recordRecentLanguage,
+} from '../recent'
 import { ArtistAvatar, ArtistPicker, ArtistProfileModal } from './ArtistParts'
-import { ConfirmDialog, ErrorNote, Icon, errMsg, useAction } from './ui'
+import { ConfirmDialog, ErrorNote, Icon, Modal, errMsg, useAction } from './ui'
 
 type Props = {
   bootstrap: Bootstrap
@@ -31,7 +45,11 @@ type Props = {
 export function GroupsArtists({ bootstrap, onRefresh, onUnauthorized, onViewArtistMedia }: Props) {
   const [tab, setTab] = useState<'groups' | 'artists'>('groups')
   const [profileArtist, setProfileArtist] = useState<Artist | null>(null)
-  const [editingArtist, setEditingArtist] = useState<Artist | null>(null)
+  const [groupModal, setGroupModal] = useState<{ mode: 'add' } | { mode: 'edit'; group: Group } | null>(null)
+  const [artistModal, setArtistModal] = useState<{ mode: 'add' } | { mode: 'edit'; artist: Artist } | null>(null)
+  // Start all group cards collapsed so opening the Groups tab loads zero member images.
+  const [expandedGroupIds, setExpandedGroupIds] = useState<Set<number>>(() => new Set())
+  const [recent, setRecent] = useState(() => loadRecentCache())
 
   const groupsByArtist = useMemo(
     () => buildGroupsByArtist(bootstrap.groups, false),
@@ -45,12 +63,25 @@ export function GroupsArtists({ bootstrap, onRefresh, onUnauthorized, onViewArti
     () => new Map(bootstrap.artists.map((a) => [a.id, a])),
     [bootstrap.artists],
   )
+  const orderedArtists = useMemo(
+    () => orderByRecentIds(bootstrap.artists, recent.artists),
+    [bootstrap.artists, recent.artists],
+  )
+  const languageOptions = useMemo(
+    () => orderByRecentStrings(buildLanguageOptions(bootstrap), recent.languages),
+    [bootstrap, recent.languages],
+  )
 
   const liveProfileArtist = profileArtist ? (artistsById.get(profileArtist.id) ?? profileArtist) : null
+  const liveProfileLanguage = liveProfileArtist ? resolveArtistLanguage(liveProfileArtist, bootstrap.groups) : undefined
 
-  function handleEditFromProfile(artist: Artist) {
-    setEditingArtist(artist)
-    setTab('artists')
+  function toggleGroupExpanded(id: number) {
+    setExpandedGroupIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
   }
 
   return (
@@ -64,13 +95,27 @@ export function GroupsArtists({ bootstrap, onRefresh, onUnauthorized, onViewArti
             Artists ({bootstrap.artists.length})
           </button>
         </div>
+        {tab === 'groups' ? (
+          <button type="button" className="btn primary" onClick={() => setGroupModal({ mode: 'add' })}>
+            + Add Group
+          </button>
+        ) : (
+          <button type="button" className="btn primary" onClick={() => setArtistModal({ mode: 'add' })}>
+            + Add Artist
+          </button>
+        )}
       </div>
 
       {tab === 'groups' ? (
         <GroupsPanel
           bootstrap={bootstrap}
+          orderedArtists={orderedArtists}
           artistsById={artistsById}
           groupsByArtist={groupsByArtist}
+          expandedIds={expandedGroupIds}
+          onToggleExpanded={toggleGroupExpanded}
+          onAddGroup={() => setGroupModal({ mode: 'add' })}
+          onEditGroup={(g) => setGroupModal({ mode: 'edit', group: g })}
           onSelectProfile={setProfileArtist}
           onRefresh={onRefresh}
           onUnauthorized={onUnauthorized}
@@ -79,146 +124,227 @@ export function GroupsArtists({ bootstrap, onRefresh, onUnauthorized, onViewArti
         <ArtistsPanel
           bootstrap={bootstrap}
           groupsByArtistWithDates={groupsByArtistWithDates}
-          editing={editingArtist}
-          onEdit={setEditingArtist}
+          onAddArtist={() => setArtistModal({ mode: 'add' })}
+          onEditArtist={(a) => setArtistModal({ mode: 'edit', artist: a })}
           onSelectProfile={setProfileArtist}
           onRefresh={onRefresh}
         />
+      )}
+
+      {groupModal && (
+        <Modal
+          title={groupModal.mode === 'edit' ? `Edit Group: ${groupModal.group.name}` : 'Add Group'}
+          wide
+          onClose={() => setGroupModal(null)}
+        >
+          <GroupForm
+            editing={groupModal.mode === 'edit' ? groupModal.group : null}
+            onCancel={() => setGroupModal(null)}
+            onUnauthorized={onUnauthorized}
+            onSaved={(saved) => {
+              const wasCreate = groupModal.mode === 'add'
+              recordRecentGroups([saved.id])
+              if (saved.language) recordRecentLanguage(saved.language)
+              setRecent(loadRecentCache())
+              setGroupModal(null)
+              if (wasCreate) {
+                setExpandedGroupIds((prev) => new Set(prev).add(saved.id))
+              }
+              onRefresh()
+            }}
+          />
+        </Modal>
+      )}
+
+      {artistModal && (
+        <Modal
+          title={artistModal.mode === 'edit' ? `Edit Artist: ${artistModal.artist.name}` : 'Add Artist'}
+          wide
+          onClose={() => setArtistModal(null)}
+        >
+          <ArtistForm
+            editing={artistModal.mode === 'edit' ? artistModal.artist : null}
+            groups={bootstrap.groups}
+            onCancel={() => setArtistModal(null)}
+            onUnauthorized={onUnauthorized}
+            onSaved={(saved) => {
+              recordRecentArtists([saved.id])
+              if (saved.language) recordRecentLanguage(saved.language)
+              setRecent(loadRecentCache())
+              setArtistModal(null)
+              onRefresh()
+            }}
+          />
+        </Modal>
       )}
 
       {liveProfileArtist && (
         <ArtistProfileModal
           artist={liveProfileArtist}
           groups={groupsByArtistWithDates.get(liveProfileArtist.id) ?? []}
+          resolvedLanguage={liveProfileLanguage}
           onClose={() => setProfileArtist(null)}
-          onEdit={handleEditFromProfile}
+          onEdit={(artist) => setArtistModal({ mode: 'edit', artist })}
           onViewMedia={onViewArtistMedia}
         />
       )}
+
+      <datalist id="entity-language-options">
+        {languageOptions.map((code) => (
+          <option key={code} value={code} />
+        ))}
+      </datalist>
     </section>
+  )
+}
+
+function GroupForm({
+  editing,
+  onCancel,
+  onSaved,
+  onUnauthorized,
+}: {
+  editing: Group | null
+  onCancel: () => void
+  onSaved: (group: Group) => void
+  onUnauthorized: () => void
+}) {
+  const [name, setName] = useState(editing?.name ?? '')
+  const [pathName, setPathName] = useState(editing?.pathName ?? '')
+  const [aliases, setAliases] = useState(editing?.aliases ?? '')
+  const [debutDate, setDebutDate] = useState(editing?.debutDate ?? '')
+  const [disbandDate, setDisbandDate] = useState(editing?.disbandDate ?? '')
+  const [language, setLanguage] = useState(editing?.language ?? '')
+  const [notes, setNotes] = useState(editing?.notes ?? '')
+  const { busy, error, setError, run } = useAction()
+
+  const languageValidationError = language.trim() && normalizeOptionalLanguage(language) === null
+    ? 'Language must be a 3-letter code (e.g. kor, eng, int).'
+    : null
+
+  async function submitGroup(e: FormEvent) {
+    e.preventDefault()
+    const normLang = normalizeOptionalLanguage(language)
+    if (normLang === null) {
+      setError('Language must be a 3-letter code (e.g. kor, eng, int).')
+      return
+    }
+    const payload = { name, pathName, aliases, debutDate, disbandDate, language: normLang, notes }
+    const res = await run(async () => {
+      try {
+        if (editing) {
+          return await updateGroup(editing.id, payload)
+        }
+        return await createGroup(payload)
+      } catch (err) {
+        if (err instanceof UnauthorizedError) {
+          onUnauthorized()
+          return null
+        }
+        throw err
+      }
+    })
+    if (res) {
+      onSaved(res)
+    }
+  }
+
+  return (
+    <form className="stack" onSubmit={(e) => void submitGroup(e)}>
+      {error && <ErrorNote error={error} />}
+      <div className="grid3">
+        <label className="field">
+          <span className="field-label">Group Name</span>
+          <input className="input" placeholder="e.g. TWICE" value={name} onChange={(e) => setName(e.target.value)} required autoFocus />
+        </label>
+        <label className="field">
+          <span className="field-label">Folder Name Override (optional)</span>
+          <input className="input mono" placeholder="Defaults to group name" value={pathName} onChange={(e) => setPathName(e.target.value)} />
+        </label>
+        <label className="field">
+          <span className="field-label">Aliases (optional)</span>
+          <input className="input" placeholder="Comma-separated search aliases" value={aliases} onChange={(e) => setAliases(e.target.value)} />
+        </label>
+      </div>
+      <div className="grid3">
+        <label className="field">
+          <span className="field-label">Language (3-letter, optional — members inherit)</span>
+          <input
+            className="input mono"
+            list="entity-language-options"
+            maxLength={3}
+            placeholder="e.g. kor, eng, jpn"
+            value={language}
+            aria-invalid={Boolean(languageValidationError)}
+            onChange={(e) => setLanguage(e.target.value)}
+            onBlur={() => {
+              const cleaned = language.trim().toLowerCase()
+              if (cleaned !== language) setLanguage(cleaned)
+            }}
+          />
+          {languageValidationError && <span className="field-error">{languageValidationError}</span>}
+        </label>
+        <label className="field">
+          <span className="field-label">Debut Date (optional — YYYY, YYMMDD, or YYYY-MM-DD)</span>
+          <input className="input mono" placeholder="Default joined date, e.g. 211201" value={debutDate} onChange={(e) => setDebutDate(e.target.value)} />
+        </label>
+        <label className="field">
+          <span className="field-label">Disband Date (optional — blank = active)</span>
+          <input className="input mono" placeholder="Default left date, e.g. 210429" value={disbandDate} onChange={(e) => setDisbandDate(e.target.value)} />
+        </label>
+      </div>
+      <label className="field">
+        <span className="field-label">Notes (optional)</span>
+        <input className="input" placeholder="Sub-unit info, label..." value={notes} onChange={(e) => setNotes(e.target.value)} />
+      </label>
+      <div className="row end">
+        <button type="button" className="btn" onClick={onCancel} disabled={busy}>
+          Cancel
+        </button>
+        <button type="submit" className="btn primary" disabled={busy || !name.trim() || Boolean(languageValidationError)}>
+          {busy ? 'Saving...' : editing ? 'Save changes' : 'Add Group'}
+        </button>
+      </div>
+    </form>
   )
 }
 
 function GroupsPanel({
   bootstrap,
+  orderedArtists,
   artistsById,
   groupsByArtist,
+  expandedIds,
+  onToggleExpanded,
+  onAddGroup,
+  onEditGroup,
   onSelectProfile,
   onRefresh,
   onUnauthorized,
 }: {
   bootstrap: Bootstrap
+  orderedArtists: Artist[]
   artistsById: Map<number, Artist>
   groupsByArtist: Map<number, string[]>
+  expandedIds: Set<number>
+  onToggleExpanded: (id: number) => void
+  onAddGroup: () => void
+  onEditGroup: (group: Group) => void
   onSelectProfile: (artist: Artist) => void
   onRefresh: () => void
   onUnauthorized: () => void
 }) {
-  const [name, setName] = useState('')
-  const [pathName, setPathName] = useState('')
-  const [aliases, setAliases] = useState('')
-  const [debutDate, setDebutDate] = useState('')
-  const [disbandDate, setDisbandDate] = useState('')
-  const [notes, setNotes] = useState('')
-  const [editingGroup, setEditingGroup] = useState<Group | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Group | null>(null)
-  // Start all group cards collapsed so opening the Groups tab loads zero member images.
-  const [expandedIds, setExpandedIds] = useState<Set<number>>(() => new Set())
-  const { busy, error, setError, run } = useAction()
-
-  function toggleExpanded(id: number) {
-    setExpandedIds((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }
-
-  function clearGroupForm() {
-    setEditingGroup(null)
-    setName('')
-    setPathName('')
-    setAliases('')
-    setDebutDate('')
-    setDisbandDate('')
-    setNotes('')
-  }
-
-  async function submitGroup(e: FormEvent) {
-    e.preventDefault()
-    const payload = { name, pathName, aliases, debutDate, disbandDate, notes }
-    const res = await run(async () => {
-      if (editingGroup) {
-        return updateGroup(editingGroup.id, payload)
-      }
-      return createGroup(payload)
-    })
-    if (res) {
-      clearGroupForm()
-      setExpandedIds((prev) => new Set(prev).add(res.id))
-      onRefresh()
-    }
-  }
-
-  function startEdit(g: Group) {
-    setEditingGroup(g)
-    setName(g.name)
-    setPathName(g.pathName)
-    setAliases(g.aliases)
-    setDebutDate(g.debutDate)
-    setDisbandDate(g.disbandDate)
-    setNotes(g.notes)
-    setError(null)
-  }
 
   return (
     <div className="stack">
-      <form className="card stack-sm" onSubmit={(e) => void submitGroup(e)}>
-        <h2>{editingGroup ? `Edit Group: ${editingGroup.name}` : 'Add Group'}</h2>
-        {error && <ErrorNote error={error} />}
-        <div className="grid3">
-          <label className="field">
-            <span className="field-label">Group Name</span>
-            <input className="input" placeholder="e.g. TWICE" value={name} onChange={(e) => setName(e.target.value)} required />
-          </label>
-          <label className="field">
-            <span className="field-label">Folder Name Override (optional)</span>
-            <input className="input mono" placeholder="Defaults to group name" value={pathName} onChange={(e) => setPathName(e.target.value)} />
-          </label>
-          <label className="field">
-            <span className="field-label">Aliases (optional)</span>
-            <input className="input" placeholder="Comma-separated search aliases" value={aliases} onChange={(e) => setAliases(e.target.value)} />
-          </label>
-        </div>
-        <div className="grid3">
-          <label className="field">
-            <span className="field-label">Debut Date (optional — YYYY, YYMMDD, or YYYY-MM-DD)</span>
-            <input className="input mono" placeholder="Default joined date, e.g. 211201" value={debutDate} onChange={(e) => setDebutDate(e.target.value)} />
-          </label>
-          <label className="field">
-            <span className="field-label">Disband Date (optional — blank = active)</span>
-            <input className="input mono" placeholder="Default left date, e.g. 210429" value={disbandDate} onChange={(e) => setDisbandDate(e.target.value)} />
-          </label>
-          <label className="field">
-            <span className="field-label">Notes (optional)</span>
-            <input className="input" placeholder="Sub-unit info, label..." value={notes} onChange={(e) => setNotes(e.target.value)} />
-          </label>
-        </div>
-        <div className="row end">
-          {editingGroup && (
-            <button type="button" className="btn" onClick={clearGroupForm}>
-              Cancel
-            </button>
-          )}
-          <button type="submit" className="btn primary" disabled={busy || !name.trim()}>
-            {busy ? 'Saving...' : editingGroup ? 'Update Group' : 'Add Group'}
+      {bootstrap.groups.length === 0 ? (
+        <div className="card empty">
+          <p>No groups yet. Add your first group to track member lineups and history.</p>
+          <button type="button" className="btn primary" onClick={onAddGroup}>
+            + Add your first group
           </button>
         </div>
-      </form>
-
-      {bootstrap.groups.length === 0 ? (
-        <div className="card empty"><p>No groups yet. Add your first group above to track member lineups and history.</p></div>
       ) : (
         <div className="stack-sm">
           {bootstrap.groups.map((g) => {
@@ -231,11 +357,16 @@ function GroupsPanel({
                       type="button"
                       className="group-toggle"
                       aria-expanded={open}
-                      onClick={() => toggleExpanded(g.id)}
+                      onClick={() => onToggleExpanded(g.id)}
                     >
                       <Icon name={open ? 'chevronDown' : 'chevronRight'} size={16} />
                       <span className="group-toggle-name">{g.name}</span>
                       {g.pathName && <span className="badge muted-pill mono-path">/{g.pathName}/</span>}
+                      {g.language && (
+                        <span className="badge muted-pill mono-path" title="Default language for this group and its members">
+                          {g.language}
+                        </span>
+                      )}
                       <span className="badge">{g.memberships.length} {g.memberships.length === 1 ? 'member' : 'members'}</span>
                       {(g.debutDate || g.disbandDate) && (
                         <span className="badge muted-pill mono-path">{formatRange(g.debutDate, g.disbandDate)}</span>
@@ -246,10 +377,10 @@ function GroupsPanel({
                     )}
                   </div>
                   <div className="row">
-                    <button type="button" className="btn small" onClick={() => toggleExpanded(g.id)}>
+                    <button type="button" className="btn small" onClick={() => onToggleExpanded(g.id)}>
                       {open ? 'Hide roster' : 'Show roster'}
                     </button>
-                    <button type="button" className="btn small" onClick={() => startEdit(g)}>Edit</button>
+                    <button type="button" className="btn small" onClick={() => onEditGroup(g)}>Edit</button>
                     <button type="button" className="btn small danger" onClick={() => setDeleteTarget(g)}>Delete</button>
                   </div>
                 </div>
@@ -257,7 +388,7 @@ function GroupsPanel({
                   <div className="group-card-body">
                     <MembershipEditor
                       group={g}
-                      artists={bootstrap.artists}
+                      artists={orderedArtists}
                       artistsById={artistsById}
                       groupsByArtist={groupsByArtist}
                       onSelectProfile={onSelectProfile}
@@ -308,6 +439,7 @@ function MembershipEditor({
   const [artistInput, setArtistInput] = useState('')
   const [selectedArtistId, setSelectedArtistId] = useState<number | null>(null)
   const [newAliases, setNewAliases] = useState('')
+  const [newLanguage, setNewLanguage] = useState('')
   const [newPhotoUrl, setNewPhotoUrl] = useState('')
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
@@ -319,14 +451,18 @@ function MembershipEditor({
   const selectedArtist = selectedArtistId ? (artistsById.get(selectedArtistId) ?? null) : null
   const trimmedInput = artistInput.trim()
 
-  // Show inline other-names/photo inputs whenever adding a new member (hidden only when editing a stint or after picking an existing artist).
+  // Show inline other-names/language/photo inputs whenever adding a new member (hidden only when editing a stint or after picking an existing artist).
   const showNewArtistFields = !editing && !selectedArtistId
   const newPhotoValidationError = newPhotoUrl.trim() ? validatePhotoUrl(newPhotoUrl) : null
+  const newLanguageValidationError = newLanguage.trim() && normalizeOptionalLanguage(newLanguage) === null
+    ? 'Language must be a 3-letter code (e.g. kor, eng, int).'
+    : null
 
   function resetForm() {
     setArtistInput('')
     setSelectedArtistId(null)
     setNewAliases('')
+    setNewLanguage('')
     setNewPhotoUrl('')
     setStartDate('')
     setEndDate('')
@@ -344,12 +480,19 @@ function MembershipEditor({
       setError('Pick an artist or type a new artist name.')
       return
     }
+    let normalizedNewLang = ''
     if (!aid) {
       const photoErr = validatePhotoUrl(newPhotoUrl)
       if (photoErr) {
         setError(photoErr)
         return
       }
+      const parsedLang = normalizeOptionalLanguage(newLanguage)
+      if (parsedLang === null) {
+        setError('Language must be a 3-letter code (e.g. kor, eng, int).')
+        return
+      }
+      normalizedNewLang = parsedLang
     }
 
     setBusy(true)
@@ -359,6 +502,7 @@ function MembershipEditor({
           name: typed,
           aliases: newAliases,
           photoUrl: newPhotoUrl,
+          language: normalizedNewLang,
           notes: '',
         })
         aid = created.id
@@ -397,6 +541,7 @@ function MembershipEditor({
     setSelectedArtistId(m.artistId)
     setArtistInput(m.artistName)
     setNewAliases('')
+    setNewLanguage('')
     setNewPhotoUrl('')
     setStartDate(m.startDate)
     setEndDate(m.endDate)
@@ -431,17 +576,24 @@ function MembershipEditor({
                         size="sm"
                       />
                       <div>
-                        {artist ? (
-                          <button
-                            type="button"
-                            className="artist-name-btn"
-                            onClick={() => onSelectProfile(artist)}
-                          >
-                            {artist.name}
-                          </button>
-                        ) : (
-                          <strong>{m.artistName}</strong>
-                        )}
+                        <span className="artist-name-cell">
+                          {artist ? (
+                            <button
+                              type="button"
+                              className="artist-name-btn"
+                              onClick={() => onSelectProfile(artist)}
+                            >
+                              {artist.name}
+                            </button>
+                          ) : (
+                            <strong>{m.artistName}</strong>
+                          )}
+                          {artist?.language ? (
+                            <span className="badge mono-path" title="Custom artist language">{artist.language}</span>
+                          ) : group.language ? (
+                            <span className="badge muted-pill mono-path" title={`Inherited from ${group.name}`}>{group.language}</span>
+                          ) : null}
+                        </span>
                         {artist?.aliases && <div className="sub-line">{artist.aliases}</div>}
                       </div>
                     </div>
@@ -481,6 +633,7 @@ function MembershipEditor({
                 setSelectedArtistId(a.id)
                 setArtistInput(a.name)
                 setNewAliases('')
+                setNewLanguage('')
                 setNewPhotoUrl('')
                 setError(null)
               }}
@@ -536,7 +689,7 @@ function MembershipEditor({
         </div>
 
         {showNewArtistFields && (
-          <div className="new-artist-box grid2">
+          <div className="new-artist-box grid3">
             <label className="field">
               <span className="field-label">Other Names (optional)</span>
               <input
@@ -545,6 +698,25 @@ function MembershipEditor({
                 value={newAliases}
                 onChange={(e) => setNewAliases(e.target.value)}
               />
+            </label>
+            <label className="field">
+              <span className="field-label">
+                {group.language ? `Language (blank = inherits ${group.language})` : 'Language (3-letter, optional)'}
+              </span>
+              <input
+                className="input mono"
+                list="entity-language-options"
+                maxLength={3}
+                placeholder={group.language ? `Inherits ${group.language}` : 'e.g. kor, eng, jpn'}
+                value={newLanguage}
+                aria-invalid={Boolean(newLanguageValidationError)}
+                onChange={(e) => setNewLanguage(e.target.value)}
+                onBlur={() => {
+                  const cleaned = newLanguage.trim().toLowerCase()
+                  if (cleaned !== newLanguage) setNewLanguage(cleaned)
+                }}
+              />
+              {newLanguageValidationError && <span className="field-error">{newLanguageValidationError}</span>}
             </label>
             <label className="field">
               <span className="field-label">Photo URL (optional — jpg, png, webp)</span>
@@ -569,7 +741,7 @@ function MembershipEditor({
                 Cancel
               </button>
             )}
-            <button type="submit" className="btn primary small" disabled={busy || !trimmedInput || Boolean(newPhotoValidationError)}>
+            <button type="submit" className="btn primary small" disabled={busy || !trimmedInput || Boolean(newPhotoValidationError) || Boolean(newLanguageValidationError)}>
               {editing ? 'Update stint' : '+ Add member'}
             </button>
           </div>
@@ -579,23 +751,35 @@ function MembershipEditor({
   )
 }
 
-function ArtistFormCard({
+function ArtistForm({
   editing,
+  groups,
   onCancel,
   onSaved,
+  onUnauthorized,
 }: {
   editing: Artist | null
+  groups: Group[]
   onCancel: () => void
-  onSaved: () => void
+  onSaved: (artist: Artist) => void
+  onUnauthorized: () => void
 }) {
   const [name, setName] = useState(editing?.name ?? '')
   const [aliases, setAliases] = useState(editing?.aliases ?? '')
+  const [language, setLanguage] = useState(editing?.language ?? '')
   const [photoUrl, setPhotoUrl] = useState(editing?.photoUrl ?? '')
   const [notes, setNotes] = useState(editing?.notes ?? '')
   const [previewOpen, setPreviewOpen] = useState(false)
   const { busy, error, setError, run } = useAction()
 
+  const inherited = useMemo(
+    () => (editing ? resolveArtistLanguage({ id: editing.id, language: '' }, groups) : { language: '', inheritedFrom: null }),
+    [editing, groups],
+  )
   const photoValidationError = photoUrl.trim() ? validatePhotoUrl(photoUrl) : null
+  const languageValidationError = language.trim() && normalizeOptionalLanguage(language) === null
+    ? 'Language must be a 3-letter code (e.g. kor, eng, int).'
+    : null
 
   async function submitArtist(e: FormEvent) {
     e.preventDefault()
@@ -604,38 +788,63 @@ function ArtistFormCard({
       setError(photoErr)
       return
     }
-    const ok = await run(async () => {
-      if (editing) await updateArtist(editing.id, { name, aliases, photoUrl, notes })
-      else await createArtist({ name, aliases, photoUrl, notes })
-      return true
+    const normLang = normalizeOptionalLanguage(language)
+    if (normLang === null) {
+      setError('Language must be a 3-letter code (e.g. kor, eng, int).')
+      return
+    }
+    const saved = await run(async () => {
+      try {
+        if (editing) return await updateArtist(editing.id, { name, aliases, photoUrl, language: normLang, notes })
+        return await createArtist({ name, aliases, photoUrl, language: normLang, notes })
+      } catch (err) {
+        if (err instanceof UnauthorizedError) {
+          onUnauthorized()
+          return null
+        }
+        throw err
+      }
     })
-    if (ok) {
-      setName('')
-      setAliases('')
-      setPhotoUrl('')
-      setNotes('')
-      setPreviewOpen(false)
-      onSaved()
+    if (saved) {
+      onSaved(saved)
     }
   }
 
   return (
-    <form className="card stack-sm" onSubmit={(e) => void submitArtist(e)}>
-      <h2>{editing ? `Edit Artist: ${editing.name}` : 'Add Standalone or Group Artist'}</h2>
-      <span className="hint">Artists do not have to belong to a group (e.g. actresses, soloists, MCs). Click any row below to view an artist&apos;s profile and photo on demand.</span>
+    <form className="stack" onSubmit={(e) => void submitArtist(e)}>
+      <span className="hint">Artists do not have to belong to a group (e.g. actresses, soloists, MCs).</span>
       {error && <ErrorNote error={error} />}
       <div className="grid3">
         <label className="field">
           <span className="field-label">Artist Name</span>
-          <input className="input" placeholder="e.g. IU or Park Eun-bin" value={name} onChange={(e) => setName(e.target.value)} required />
+          <input className="input" placeholder="e.g. IU or Park Eun-bin" value={name} onChange={(e) => setName(e.target.value)} required autoFocus />
         </label>
         <label className="field">
           <span className="field-label">Other Names (optional)</span>
           <input className="input" placeholder="Birth name, other stage name, nickname..." value={aliases} onChange={(e) => setAliases(e.target.value)} />
         </label>
         <label className="field">
-          <span className="field-label">Notes (optional)</span>
-          <input className="input" placeholder="Actress, soloist..." value={notes} onChange={(e) => setNotes(e.target.value)} />
+          <span className="field-label">
+            {inherited.language ? `Language (blank = inherits ${inherited.language})` : 'Language (3-letter, optional)'}
+          </span>
+          <input
+            className="input mono"
+            list="entity-language-options"
+            maxLength={3}
+            placeholder={inherited.language ? `Inherits ${inherited.language}` : 'e.g. kor, eng, jpn'}
+            value={language}
+            aria-invalid={Boolean(languageValidationError)}
+            onChange={(e) => setLanguage(e.target.value)}
+            onBlur={() => {
+              const cleaned = language.trim().toLowerCase()
+              if (cleaned !== language) setLanguage(cleaned)
+            }}
+          />
+          {languageValidationError ? (
+            <span className="field-error">{languageValidationError}</span>
+          ) : inherited.inheritedFrom ? (
+            <span className="hint">Inherited from {inherited.inheritedFrom}. Setting a language here only applies to this artist.</span>
+          ) : null}
         </label>
       </div>
       <div className="photo-field-row">
@@ -667,12 +876,14 @@ function ArtistFormCard({
           <ArtistAvatar name={name || 'Preview'} photoUrl={photoUrl} size="md" />
         )}
       </div>
+      <label className="field">
+        <span className="field-label">Notes (optional)</span>
+        <input className="input" placeholder="Actress, soloist..." value={notes} onChange={(e) => setNotes(e.target.value)} />
+      </label>
       <div className="row end">
-        {editing && (
-          <button type="button" className="btn" onClick={onCancel}>Cancel</button>
-        )}
-        <button type="submit" className="btn primary" disabled={busy || !name.trim() || Boolean(photoValidationError)}>
-          {busy ? 'Saving...' : editing ? 'Update Artist' : 'Add Artist'}
+        <button type="button" className="btn" onClick={onCancel} disabled={busy}>Cancel</button>
+        <button type="submit" className="btn primary" disabled={busy || !name.trim() || Boolean(photoValidationError) || Boolean(languageValidationError)}>
+          {busy ? 'Saving...' : editing ? 'Save changes' : 'Add Artist'}
         </button>
       </div>
     </form>
@@ -682,20 +893,25 @@ function ArtistFormCard({
 function ArtistsPanel({
   bootstrap,
   groupsByArtistWithDates,
-  editing,
-  onEdit,
+  onAddArtist,
+  onEditArtist,
   onSelectProfile,
   onRefresh,
 }: {
   bootstrap: Bootstrap
   groupsByArtistWithDates: Map<number, string[]>
-  editing: Artist | null
-  onEdit: (artist: Artist | null) => void
+  onAddArtist: () => void
+  onEditArtist: (artist: Artist) => void
   onSelectProfile: (artist: Artist) => void
   onRefresh: () => void
 }) {
   const [search, setSearch] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<Artist | null>(null)
+
+  const resolvedLanguages = useMemo(
+    () => new Map(bootstrap.artists.map((a) => [a.id, resolveArtistLanguage(a, bootstrap.groups)])),
+    [bootstrap.artists, bootstrap.groups],
+  )
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -704,32 +920,25 @@ function ArtistsPanel({
       if (a.name.toLowerCase().includes(q) || a.aliases.toLowerCase().includes(q) || a.notes.toLowerCase().includes(q)) {
         return true
       }
+      const resolvedLang = resolvedLanguages.get(a.id)?.language ?? ''
+      if (resolvedLang && resolvedLang.includes(q)) return true
       const gs = groupsByArtistWithDates.get(a.id) ?? []
       return gs.some((g) => g.toLowerCase().includes(q))
     })
-  }, [bootstrap.artists, groupsByArtistWithDates, search])
+  }, [bootstrap.artists, groupsByArtistWithDates, resolvedLanguages, search])
 
   return (
     <div className="stack">
-      <ArtistFormCard
-        key={editing ? `edit-${editing.id}` : 'new'}
-        editing={editing}
-        onCancel={() => onEdit(null)}
-        onSaved={() => {
-          onEdit(null)
-          onRefresh()
-        }}
-      />
-
       <div className="card table-card">
         <div className="card-toolbar">
-          <input className="input" type="search" placeholder="Filter artists by name, other names, group, or notes..." value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input className="input" type="search" placeholder="Filter artists by name, other names, group, language, or notes..." value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
         <table className="table">
           <thead>
             <tr>
               <th>Name</th>
               <th>Groups</th>
+              <th>Language</th>
               <th>Other Names / Notes</th>
               <th><span className="sr-only">Actions</span></th>
             </tr>
@@ -737,6 +946,7 @@ function ArtistsPanel({
           <tbody>
             {filtered.map((a) => {
               const gList = groupsByArtistWithDates.get(a.id) ?? []
+              const resolvedLang = resolvedLanguages.get(a.id)
               return (
                 <tr
                   key={a.id}
@@ -771,6 +981,18 @@ function ArtistsPanel({
                       <span className="badge muted-pill">Solo / Independent</span>
                     )}
                   </td>
+                  <td data-label="Language">
+                    {resolvedLang?.language ? (
+                      <span
+                        className={resolvedLang.inheritedFrom ? 'badge muted-pill mono-path' : 'badge mono-path'}
+                        title={resolvedLang.inheritedFrom ? `Inherited from ${resolvedLang.inheritedFrom}` : 'Custom artist language'}
+                      >
+                        {resolvedLang.language}
+                      </span>
+                    ) : (
+                      <span className="muted">—</span>
+                    )}
+                  </td>
                   <td data-label="Other Names / Notes">
                     {[a.aliases, a.notes].filter(Boolean).join(' · ') || <span className="muted">—</span>}
                   </td>
@@ -779,7 +1001,7 @@ function ArtistsPanel({
                       <button
                         type="button"
                         className="btn small"
-                        onClick={() => onEdit(a)}
+                        onClick={() => onEditArtist(a)}
                       >
                         Edit
                       </button>
@@ -791,7 +1013,16 @@ function ArtistsPanel({
             })}
           </tbody>
         </table>
-        {filtered.length === 0 && <div className="empty"><p>No artists found.</p></div>}
+        {filtered.length === 0 && (
+          <div className="empty">
+            <p>{search.trim() ? 'No artists match the current filter.' : 'No artists yet.'}</p>
+            {!search.trim() && (
+              <button type="button" className="btn primary" onClick={onAddArtist}>
+                + Add your first artist
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {deleteTarget && (
@@ -801,7 +1032,6 @@ function ArtistsPanel({
           confirmLabel="Delete"
           onConfirm={async () => {
             await deleteArtist(deleteTarget.id)
-            if (editing?.id === deleteTarget.id) onEdit(null)
             onRefresh()
           }}
           onClose={() => setDeleteTarget(null)}
